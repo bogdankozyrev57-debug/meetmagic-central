@@ -12,6 +12,7 @@ import { PageShell } from "@/components/PageShell";
 import { TicketQr } from "@/components/TicketQr";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { reportAppError } from "@/lib/error-log";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import { mapEmbedUrl, type EventRow, type RegistrationRow, type ReviewRow } from "@/lib/events";
 
@@ -19,6 +20,8 @@ export const Route = createFileRoute("/events/$id")({
   head: () => ({
     meta: [
       { title: "Мероприятие — Сбор" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       {
         name: "description",
         content: "Программа, место проведения, отзывы и регистрация с электронным QR-билетом.",
@@ -55,11 +58,12 @@ function EventPage() {
     queryKey: ["registration", id, user?.id],
     enabled: Boolean(user),
     queryFn: async () => {
+      if (!user) return null;
       const { data, error } = await supabase
         .from("registrations")
         .select("*")
         .eq("event_id", id)
-        .eq("user_id", user!.id)
+        .eq("user_id", user.id)
         .maybeSingle();
       if (error) throw error;
       return data as unknown as RegistrationRow | null;
@@ -119,19 +123,26 @@ function EventPage() {
     setBusy(true);
     // Регистрация через специальную функцию базы register_for_event:
     // она атомарно проверяет свободные места и повторную запись.
-    const { error } = await supabase.rpc("register_for_event", { _event_id: id });
-    setBusy(false);
-    if (error) {
+    try {
+      const { error } = await supabase.rpc("register_for_event", { _event_id: id });
+      if (error) throw error;
+      toast.success("Вы зарегистрированы! QR-билет готов.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["registration", id, user.id] }),
+        queryClient.invalidateQueries({ queryKey: ["event-stats", id] }),
+        queryClient.invalidateQueries({ queryKey: ["tickets"] }),
+      ]);
+    } catch (error) {
+      reportAppError(error, "register-for-event");
+      const message = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? "");
       toast.error(
-        error.message.includes("мест")
+        message.includes("мест")
           ? "Свободных мест не осталось"
           : "Не удалось зарегистрироваться",
       );
-      return;
+    } finally {
+      setBusy(false);
     }
-    toast.success("Вы зарегистрированы! QR-билет готов.");
-    queryClient.invalidateQueries({ queryKey: ["registration", id, user.id] });
-    queryClient.invalidateQueries({ queryKey: ["event-stats", id] });
   }
 
   async function handleCancel() {
