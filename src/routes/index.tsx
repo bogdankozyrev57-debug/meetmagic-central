@@ -17,6 +17,8 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Сбор — мероприятия, QR-билеты и аналитика" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       {
         name: "description",
         content:
@@ -41,7 +43,7 @@ function Index() {
 
   // Поиск идёт через специальную функцию базы search_events (ищет по названию,
   // описанию, площадке и адресу среди опубликованных); без запроса — вся афиша.
-  const { data: events, isLoading } = useQuery({
+  const { data: events, isLoading, error: searchError, refetch } = useQuery({
     queryKey: ["events", "published", term],
     queryFn: async () => {
       if (term) {
@@ -64,15 +66,8 @@ function Index() {
     [events],
   );
 
-  const filtered = (events ?? []).filter((event) => {
-    const matchesQuery =
-      query.trim().length === 0 ||
-      `${event.title} ${event.description} ${event.venue_name} ${event.address}`
-        .toLowerCase()
-        .includes(query.toLowerCase());
-    const matchesCategory = !category || event.category === category;
-    return matchesQuery && matchesCategory;
-  });
+  // Текстовый поиск уже выполнен search_events; здесь остаётся только категория.
+  const filtered = (events ?? []).filter((event) => !category || event.category === category);
 
   return (
     <PageShell>
@@ -160,7 +155,13 @@ function Index() {
         <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {isLoading &&
             Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-64 rounded-xl" />)}
-          {!isLoading && filtered.length === 0 && (
+          {searchError && (
+            <div className="text-sm text-destructive">
+              <p>Не удалось загрузить мероприятия.</p>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => refetch()}>Повторить</Button>
+            </div>
+          )}
+          {!isLoading && !searchError && filtered.length === 0 && (
             <p className="text-sm text-muted-foreground">Ничего не нашлось. Попробуйте другой запрос.</p>
           )}
           {filtered.map((event) => (

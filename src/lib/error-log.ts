@@ -21,7 +21,7 @@ export function reportAppError(error: unknown, source: string) {
         url: window.location.href.slice(0, 500),
         user_agent: navigator.userAgent.slice(0, 300),
       })
-      .then(() => undefined);
+      .then(() => undefined, () => undefined);
   } catch {
     // намеренно пусто: журнал не мешает работе приложения
   }

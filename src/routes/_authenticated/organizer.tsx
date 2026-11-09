@@ -41,6 +41,7 @@ import {
 import { PageShell } from "@/components/PageShell";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { reportAppError } from "@/lib/error-log";
 import { formatDateTime } from "@/lib/format";
 import { CATEGORIES, type EventRow } from "@/lib/events";
 import { geocodeAddress } from "@/lib/geocode.functions";
@@ -55,6 +56,8 @@ export const Route = createFileRoute("/_authenticated/organizer")({
   head: () => ({
     meta: [
       { title: "Кабинет организатора — Сбор" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       {
         name: "description",
         content: "Создавайте, редактируйте и удаляйте мероприятия, управляйте участниками.",
@@ -106,10 +109,11 @@ function OrganizerPage() {
     queryKey: ["organizer-events", user?.id],
     enabled: Boolean(user),
     queryFn: async () => {
+      if (!user) return [];
       const { data: events, error } = await supabase
         .from("events")
         .select("*")
-        .eq("organizer_id", user!.id)
+        .eq("organizer_id", user.id)
         .order("starts_at", { ascending: true });
       if (error) throw error;
       return (events ?? []) as unknown as EventRow[];
@@ -175,6 +179,7 @@ function OrganizerPage() {
       setCoords({ lat: result.lat, lng: result.lng });
       toast.success("Координаты определены");
     } catch (err) {
+      reportAppError(err, "geocode-address");
       toast.error(err instanceof Error ? err.message : "Сервис карт недоступен");
     } finally {
       setGeoBusy(false);
