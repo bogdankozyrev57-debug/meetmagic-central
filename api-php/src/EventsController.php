@@ -4,114 +4,201 @@ declare(strict_types=1);
 
 namespace Sbor;
 
-/**
- * Публичные чтения афиши и статистика мероприятий.
- */
+/** Афиша: чтение, CRUD организатора, регистрация, отзывы, статистика. */
 final class EventsController
 {
-    public static function list(array $query): void
-    {
-        $search = trim((string) ($query['q'] ?? ''));
-        $category = trim((string) ($query['category'] ?? ''));
+    private const COLS = 'id, organizer_id, title, description, category, starts_at, ends_at, venue_name,
+                          address, lat, lng, capacity, price, cover_url, is_published';
+    private const SORT = ['starts_at', 'title', 'price', 'created_at', 'capacity'];
 
-        $sql = 'SELECT id, title, description, category, starts_at, ends_at, venue_name,
-                       address, lat, lng, capacity, price, cover_url
-                  FROM events
-                 WHERE is_published = true';
+    public static function list(array $q): never
+    {
+        $sql = 'SELECT ' . self::COLS . ' FROM events WHERE is_published = 1';
         $params = [];
 
+        $search = is_string($q['q'] ?? null) ? mb_substr(trim($q['q']), 0, 100) : '';
         if ($search !== '') {
-            $sql .= ' AND (title LIKE :s1 OR venue_name LIKE :s2)';
-            $params['s1'] = $params['s2'] = '%' . $search . '%';
+            $sql .= ' AND (title LIKE :s1 OR venue_name LIKE :s2 OR address LIKE :s3 OR description LIKE :s4)';
+            $like = '%' . addcslashes($search, '%_\\') . '%';
+            $params += ['s1' => $like, 's2' => $like, 's3' => $like, 's4' => $like];
         }
-        if ($category !== '') {
+        if (isset($q['category']) && $q['category'] !== '') {
+            $params['category'] = CoreSec::enum($q['category'], 'category', Validator::CATEGORIES);
             $sql .= ' AND category = :category';
-            $params['category'] = $category;
         }
 
-        $sql .= ' ORDER BY starts_at ASC LIMIT 200';
+        // Поле и направление сортировки — только из whitelist
+        $sort = CoreSec::sortCol($q['sort'] ?? null, self::SORT, 'starts_at');
+        $dir = CoreSec::sortCol(strtoupper((string) ($q['dir'] ?? '')), ['ASC', 'DESC'], 'ASC');
+        $limit = min(100, max(1, (int) ($q['limit'] ?? 20)));
+        $page = max(1, (int) ($q['page'] ?? 1));
+        $sql .= " ORDER BY $sort $dir LIMIT :lim OFFSET :off";
+        $params['lim'] = $limit;
+        $params['off'] = ($page - 1) * $limit;
 
-        Response::json(['items' => Database::select($sql, $params)]);
+        CoreSec::json(['items' => Database::select($sql, $params), 'page' => $page, 'limit' => $limit]);
     }
 
-    public static function show(string $id): void
+    public static function show(string $rawId): never
     {
-        if (!Validator::isUuid($id)) {
-            Response::error('bad_request', 'Некорректный идентификатор мероприятия', 400);
-            return;
-        }
-
-        $event = Database::selectOne(
-            'SELECT id, title, description, category, starts_at, ends_at, venue_name,
-                    address, lat, lng, capacity, price, cover_url
-               FROM events
-              WHERE id = :id AND is_published = true',
-            ['id' => $id]
-        );
-
+        $id = CoreSec::uuid($rawId);
+        $event = Database::selectOne('SELECT ' . self::COLS . ' FROM events WHERE id = :id AND is_published = 1', ['id' => $id]);
         if ($event === null) {
-            Response::error('not_found', 'Мероприятие не найдено', 404);
-            return;
+            CoreSec::err('Мероприятие не найдено', 404);
         }
-
-        $rating = Database::selectOne(
-            'SELECT ROUND(AVG(rating), 2) AS average, COUNT(*) AS total
-               FROM reviews WHERE event_id = :id',
-            ['id' => $id]
+        $s = Database::selectOne(
+            'SELECT (SELECT COUNT(*) FROM registrations WHERE event_id = :a AND status <> \'cancelled\') AS registered,
+                    (SELECT ROUND(AVG(rating), 2) FROM reviews WHERE event_id = :b) AS avg_rating,
+                    (SELECT COUNT(*) FROM reviews WHERE event_id = :c) AS reviews_count',
+            ['a' => $id, 'b' => $id, 'c' => $id]
         );
-
-        $event['rating'] = [
-            'average' => $rating['average'] !== null ? (float) $rating['average'] : null,
-            'total' => (int) ($rating['total'] ?? 0),
-        ];
-
-        Response::json($event);
+        $event['free_seats'] = max(0, (int) $event['capacity'] - (int) $s['registered']);
+        $event['rating'] = ['average' => $s['avg_rating'] !== null ? (float) $s['avg_rating'] : null, 'total' => (int) $s['reviews_count']];
+        CoreSec::json($event);
     }
 
-    public static function reviews(string $id): void
+    public static function create(array $b): never
     {
-        if (!Validator::isUuid($id)) {
-            Response::error('bad_request', 'Некорректный идентификатор мероприятия', 400);
-            return;
-        }
+        $u = CoreSec::auth();
+        CoreSec::role($u, ['organizer', 'admin', 'user']); // любой вошедший может стать организатором
+        $e = Validator::event($b);
+        $e['id'] = CoreSec::newUuid();
+        $e['organizer_id'] = $u['id'];
 
+        Database::tx(static function () use ($e, $u): void {
+            Database::execute(
+                'INSERT INTO events (id, organizer_id, title, description, category, starts_at, ends_at, venue_name,
+                                     address, lat, lng, capacity, price, cover_url, is_published)
+                 VALUES (:id, :organizer_id, :title, :description, :category, :starts_at, :ends_at, :venue_name,
+                         :address, :lat, :lng, :capacity, :price, :cover_url, :is_published)',
+                $e
+            );
+            if ($u['role'] === 'user') {
+                Database::execute('INSERT IGNORE INTO user_roles (id, user_id, role) VALUES (:rid, :uid, \'organizer\')',
+                    ['rid' => CoreSec::newUuid(), 'uid' => $u['id']]);
+                $_SESSION['user']['role'] = 'organizer';
+            }
+        });
+        CoreSec::json(['id' => $e['id']], 201);
+    }
+
+    public static function update(string $rawId, array $b): never
+    {
+        $u = CoreSec::auth();
+        CoreSec::role($u, ['organizer', 'admin']);
+        $id = CoreSec::uuid($rawId);
+        self::ownerCheck($u, $id);
+        $e = Validator::event($b);
+        $e['id'] = $id;
+        Database::execute(
+            'UPDATE events SET title=:title, description=:description, category=:category, starts_at=:starts_at,
+                    ends_at=:ends_at, venue_name=:venue_name, address=:address, lat=:lat, lng=:lng,
+                    capacity=:capacity, price=:price, cover_url=:cover_url, is_published=:is_published
+              WHERE id = :id',
+            $e
+        );
+        CoreSec::json(['ok' => true]);
+    }
+
+    public static function delete(string $rawId): never
+    {
+        $u = CoreSec::auth();
+        CoreSec::role($u, ['organizer', 'admin']);
+        $id = CoreSec::uuid($rawId);
+        self::ownerCheck($u, $id);
+        Database::execute('DELETE FROM events WHERE id = :id', ['id' => $id]);
+        CoreSec::json(['ok' => true]);
+    }
+
+    /** Атомарная регистрация с проверкой мест и повторной записи. */
+    public static function register(string $rawId): never
+    {
+        $u = CoreSec::auth();
+        $id = CoreSec::uuid($rawId);
+        $code = Database::tx(static function () use ($u, $id): string {
+            $ev = Database::selectOne('SELECT capacity FROM events WHERE id = :id AND is_published = 1 FOR UPDATE', ['id' => $id]);
+            if ($ev === null) {
+                CoreSec::err('Мероприятие не найдено', 404);
+            }
+            if (Database::selectOne('SELECT id FROM registrations WHERE event_id = :e AND user_id = :u', ['e' => $id, 'u' => $u['id']])) {
+                CoreSec::err('Вы уже записаны', 409);
+            }
+            $taken = (int) Database::selectOne('SELECT COUNT(*) c FROM registrations WHERE event_id = :e AND status <> \'cancelled\'', ['e' => $id])['c'];
+            if ($taken >= (int) $ev['capacity']) {
+                CoreSec::err('Свободных мест нет', 409);
+            }
+            $code = bin2hex(random_bytes(12));
+            Database::execute(
+                'INSERT INTO registrations (id, event_id, user_id, ticket_code) VALUES (:id, :e, :u, :c)',
+                ['id' => CoreSec::newUuid(), 'e' => $id, 'u' => $u['id'], 'c' => $code]
+            );
+            return $code;
+        });
+        CoreSec::json(['ticket_code' => $code], 201);
+    }
+
+    public static function reviews(string $rawId): never
+    {
+        $id = CoreSec::uuid($rawId);
         $rows = Database::select(
             'SELECT r.id, r.rating, r.comment, r.created_at, COALESCE(p.full_name, :anon) AS author
-               FROM reviews r
-               LEFT JOIN profiles p ON p.id = r.user_id
-              WHERE r.event_id = :id
-              ORDER BY r.created_at DESC
-              LIMIT 100',
+               FROM reviews r LEFT JOIN profiles p ON p.id = r.user_id
+              WHERE r.event_id = :id ORDER BY r.created_at DESC LIMIT 100',
             ['id' => $id, 'anon' => 'Участник']
         );
-
-        Response::json(['items' => $rows]);
+        CoreSec::json(['items' => $rows]);
     }
 
-    public static function stats(string $id): void
+    public static function addReview(string $rawId, array $b): never
     {
-        Auth::requireToken();
-
-        if (!Validator::isUuid($id)) {
-            Response::error('bad_request', 'Некорректный идентификатор мероприятия', 400);
-            return;
+        $u = CoreSec::auth();
+        $id = CoreSec::uuid($rawId);
+        $rating = CoreSec::intId($b['rating'] ?? null, 'rating');
+        if ($rating > 5) {
+            CoreSec::err('Validation', 422, ['rating' => '1..5']);
         }
+        $comment = CoreSec::str($b['comment'] ?? null, 'comment', 3, 2000);
+        // отзыв только от участника мероприятия
+        if (!Database::selectOne('SELECT id FROM registrations WHERE event_id = :e AND user_id = :u', ['e' => $id, 'u' => $u['id']])) {
+            CoreSec::err('Forbidden', 403);
+        }
+        try {
+            Database::execute(
+                'INSERT INTO reviews (id, event_id, user_id, rating, comment) VALUES (:id, :e, :u, :r, :c)',
+                ['id' => CoreSec::newUuid(), 'e' => $id, 'u' => $u['id'], 'r' => $rating, 'c' => $comment]
+            );
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '23000') {
+                CoreSec::err('Отзыв уже оставлен', 409);
+            }
+            throw $e;
+        }
+        CoreSec::json(['ok' => true], 201);
+    }
 
+    public static function stats(string $rawId): never
+    {
+        $u = CoreSec::auth();
+        CoreSec::role($u, ['organizer', 'admin']);
+        $id = CoreSec::uuid($rawId);
+        self::ownerCheck($u, $id);
         $row = Database::selectOne(
-            'SELECT COUNT(*) AS registered,
-                    COUNT(checked_in_at) AS attended
-               FROM registrations WHERE event_id = :id',
+            'SELECT COUNT(*) AS registered, COUNT(checked_in_at) AS attended FROM registrations WHERE event_id = :id',
             ['id' => $id]
         );
+        $reg = (int) $row['registered'];
+        $att = (int) $row['attended'];
+        CoreSec::json(['event_id' => $id, 'registered' => $reg, 'attended' => $att,
+            'attendance_rate' => $reg > 0 ? round($att / $reg * 100, 1) : 0.0]);
+    }
 
-        $registered = (int) ($row['registered'] ?? 0);
-        $attended = (int) ($row['attended'] ?? 0);
-
-        Response::json([
-            'event_id' => $id,
-            'registered' => $registered,
-            'attended' => $attended,
-            'attendance_rate' => $registered > 0 ? round($attended / $registered * 100, 1) : 0.0,
-        ]);
+    /** 404 если нет записи, 403 если не владелец и не admin. */
+    public static function ownerCheck(array $u, string $eventId): void
+    {
+        $ev = Database::selectOne('SELECT organizer_id FROM events WHERE id = :id', ['id' => $eventId]);
+        if ($ev === null) {
+            CoreSec::err('Мероприятие не найдено', 404);
+        }
+        CoreSec::ownerOrAdmin($u, $ev['organizer_id']);
     }
 }

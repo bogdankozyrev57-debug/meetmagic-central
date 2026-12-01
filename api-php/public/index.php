@@ -3,70 +3,94 @@
 declare(strict_types=1);
 
 /**
- * Точка входа PHP REST-сервиса «Сбор».
- * Маршрутизация без внешних зависимостей, все ответы — JSON (кроме CSV-отчёта).
+ * Точка входа PHP REST API «Сбор» (MySQL / XAMPP).
+ * Порядок: заголовки + CORS (точный Origin) -> CSRF для изменяющих методов -> маршрут.
+ * Ошибки БД и trace пишутся только в error_log, клиент получает общий текст.
  */
 
 spl_autoload_register(static function (string $class): void {
-    $prefix = 'Sbor\\';
-    if (!str_starts_with($class, $prefix)) {
-        return;
-    }
-    $file = dirname(__DIR__) . '/src/' . substr($class, strlen($prefix)) . '.php';
-    if (is_readable($file)) {
-        require_once $file;
+    if (str_starts_with($class, 'Sbor\\')) {
+        $file = dirname(__DIR__) . '/src/' . substr($class, 5) . '.php';
+        if (is_readable($file)) {
+            require_once $file;
+        }
     }
 });
 
-use Sbor\CheckinController;
-use Sbor\EventsController;
-use Sbor\Response;
+use Sbor\AdminController as Admin;
+use Sbor\AuthController as Auth;
+use Sbor\CheckinController as Checkin;
+use Sbor\CoreSec;
+use Sbor\Env;
+use Sbor\EventsController as Events;
 use Sbor\Sync;
 
-// Автосинхронизация: если база устарела (новые пользователи/события на сайте),
-// обновление запускается в фоне и не задерживает ответ. Интервал — SYNC_INTERVAL_MINUTES.
-Sync::runIfStale();
+ini_set('display_errors', '0');
+CoreSec::headers((string) Env::get('FRONTEND_ORIGIN', 'http://localhost:8080'));
 
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Headers: Authorization, Content-Type');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
-$path = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/');
-if ($path === '') {
-    $path = '/';
+// Путь относительно папки public (работает и в http://localhost/my-api/api-php/public)
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+$base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
+if ($base !== '' && str_starts_with($path, $base)) {
+    $path = substr($path, strlen($base));
+}
+$path = '/' . trim(preg_replace('#^/index\.php#', '', $path), '/');
+
+if (Env::get('SYNC_AUTO', '0') === '1') {
+    Sync::runIfStale();
 }
 
-$raw = file_get_contents('php://input') ?: '';
-$body = $raw !== '' ? json_decode($raw, true) : [];
-if (!is_array($body)) {
-    $body = [];
+$body = [];
+if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+    $raw = file_get_contents('php://input') ?: '';
+    if ($raw !== '') {
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            CoreSec::err('Invalid JSON', 400);
+        }
+    }
 }
+
+const U = '([0-9a-fA-F-]{36})';
+$routes = [
+    ['GET', '#^/(api/)?health$#', fn() => CoreSec::json(['status' => 'ok'])],
+    ['GET', '#^/(api/)?csrf$#', fn() => CoreSec::json(['csrfToken' => CoreSec::csrfToken()])],
+    ['POST', '#^/api/auth/register$#', fn() => Auth::register($body)],
+    ['POST', '#^/api/auth/login$#', fn() => Auth::login($body)],
+    ['POST', '#^/api/auth/logout$#', fn() => Auth::logout()],
+    ['GET', '#^/api/auth/me$#', fn() => Auth::me()],
+    ['GET', '#^/api/events$#', fn() => Events::list($_GET)],
+    ['POST', '#^/api/events$#', fn() => Events::create($body)],
+    ['GET', '#^/api/events/' . U . '$#', fn($id) => Events::show($id)],
+    ['PUT', '#^/api/events/' . U . '$#', fn($id) => Events::update($id, $body)],
+    ['DELETE', '#^/api/events/' . U . '$#', fn($id) => Events::delete($id)],
+    ['POST', '#^/api/events/' . U . '/register$#', fn($id) => Events::register($id)],
+    ['GET', '#^/api/events/' . U . '/reviews$#', fn($id) => Events::reviews($id)],
+    ['POST', '#^/api/events/' . U . '/reviews$#', fn($id) => Events::addReview($id, $body)],
+    ['GET', '#^/api/events/' . U . '/stats$#', fn($id) => Events::stats($id)],
+    ['POST', '#^/api/checkin$#', fn() => Checkin::checkin($body)],
+    ['GET', '#^/api/report/attendance\.csv$#', fn() => Checkin::attendanceReport()],
+    ['GET', '#^/api/admin/users$#', fn() => Admin::users($_GET)],
+    ['PATCH', '#^/api/admin/users/' . U . '/role$#', fn($id) => Admin::setRole($id, $body)],
+    ['POST', '#^/api/admin/sync$#', fn() => Admin::sync()],
+];
 
 try {
-    if ($method === 'GET' && $path === '/api/health') {
-        Response::json(['status' => 'ok', 'service' => 'sbor-php-api']);
-    } elseif ($method === 'GET' && $path === '/api/events') {
-        EventsController::list($_GET);
-    } elseif ($method === 'GET' && preg_match('#^/api/events/([^/]+)$#', $path, $m)) {
-        EventsController::show($m[1]);
-    } elseif ($method === 'GET' && preg_match('#^/api/events/([^/]+)/reviews$#', $path, $m)) {
-        EventsController::reviews($m[1]);
-    } elseif ($method === 'GET' && preg_match('#^/api/events/([^/]+)/stats$#', $path, $m)) {
-        EventsController::stats($m[1]);
-    } elseif ($method === 'POST' && $path === '/api/checkin') {
-        CheckinController::checkin($body);
-    } elseif ($method === 'GET' && $path === '/api/report/attendance.csv') {
-        CheckinController::attendanceReport();
-    } else {
-        Response::error('not_found', 'Метод не найден', 404);
+    CoreSec::checkCsrf();
+    foreach ($routes as [$m, $re, $handler]) {
+        if ($m === $method && preg_match($re, $path, $mm)) {
+            $args = array_values(array_filter(array_slice($mm, 1), static fn($a) => $a !== '' && $a !== 'api/'));
+            $handler(...$args);
+        }
     }
+    CoreSec::err('Not found', 404);
 } catch (Throwable $e) {
-    error_log('[sbor-api] ' . $e->getMessage());
-    Response::error('server_error', 'Внутренняя ошибка сервиса', 500);
+    error_log('[sbor-api] ' . get_class($e) . ': ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+    CoreSec::err('Внутренняя ошибка сервиса', 500);
 }

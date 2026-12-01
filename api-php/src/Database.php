@@ -9,7 +9,8 @@ use PDOException;
 use RuntimeException;
 
 /**
- * Подключение к MySQL/MariaDB (XAMPP, phpMyAdmin) или PostgreSQL — по DB_DSN. Только подготовленные выражения — защита от SQL-инъекций.
+ * Подключение к MySQL/MariaDB (XAMPP). Только PDO prepare + execute,
+ * реальные подготовленные выражения (EMULATE_PREPARES=false) — защита от SQL-инъекций.
  */
 final class Database
 {
@@ -20,69 +21,56 @@ final class Database
         if (self::$pdo instanceof PDO) {
             return self::$pdo;
         }
-
         $dsn = Env::get('DB_DSN');
         $user = Env::get('DB_USER');
-        $password = Env::get('DB_PASSWORD', '');
-
         if ($dsn === null || $user === null) {
-            throw new RuntimeException('Не заданы параметры подключения к базе данных');
+            throw new RuntimeException('DB config missing');
         }
-
         try {
-            self::$pdo = new PDO($dsn, $user, (string) $password, [
+            self::$pdo = new PDO($dsn, $user, (string) Env::get('DB_PASSWORD', ''), [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
                 PDO::ATTR_STRINGIFY_FETCHES => false,
             ]);
         } catch (PDOException $e) {
-            throw new RuntimeException('Не удалось подключиться к базе данных', 0, $e);
+            throw new RuntimeException('DB connect failed: ' . $e->getMessage(), 0, $e);
         }
-
         return self::$pdo;
     }
 
-    /** SQL-выражение «дата -> 'ГГГГ-ММ-ДД ЧЧ:ММ'» для текущей СУБД. */
-    public static function formatDateTime(string $column): string
-    {
-        $driver = self::connection()->getAttribute(PDO::ATTR_DRIVER_NAME);
-        return $driver === 'mysql'
-            ? "DATE_FORMAT($column, '%Y-%m-%d %H:%i')"
-            : "to_char($column, 'YYYY-MM-DD HH24:MI')";
-    }
-
-    /**
-     * @param array<string, mixed> $params
-     * @return array<int, array<string, mixed>>
-     */
+    /** @return array<int, array<string, mixed>> */
     public static function select(string $sql, array $params = []): array
     {
         $stmt = self::connection()->prepare($sql);
         $stmt->execute($params);
-
         return $stmt->fetchAll();
     }
 
-    /**
-     * @param array<string, mixed> $params
-     * @return array<string, mixed>|null
-     */
+    /** @return array<string, mixed>|null */
     public static function selectOne(string $sql, array $params = []): ?array
     {
-        $rows = self::select($sql, $params);
-
-        return $rows[0] ?? null;
+        return self::select($sql, $params)[0] ?? null;
     }
 
-    /**
-     * @param array<string, mixed> $params
-     */
     public static function execute(string $sql, array $params = []): int
     {
         $stmt = self::connection()->prepare($sql);
         $stmt->execute($params);
-
         return $stmt->rowCount();
+    }
+
+    public static function tx(callable $fn): mixed
+    {
+        $pdo = self::connection();
+        $pdo->beginTransaction();
+        try {
+            $r = $fn();
+            $pdo->commit();
+            return $r;
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
     }
 }

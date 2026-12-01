@@ -4,76 +4,46 @@ declare(strict_types=1);
 
 namespace Sbor;
 
-/**
- * Отметка прохода по коду билета и выгрузка посещаемости.
- */
+/** Отметка прохода по QR (организатор своего события или admin) и отчёт посещаемости (admin). */
 final class CheckinController
 {
-    public static function checkin(array $body): void
+    public static function checkin(array $b): never
     {
-        Auth::requireToken();
+        $u = CoreSec::auth();
+        CoreSec::role($u, ['organizer', 'admin']);
+        $code = Validator::ticketCode($b['ticket_code'] ?? null);
 
-        $code = trim((string) ($body['ticket_code'] ?? ''));
-        if (!Validator::isTicketCode($code)) {
-            Response::error('bad_request', 'Некорректный код билета', 400);
-            return;
-        }
-
-        $ticket = Database::selectOne(
-            'SELECT r.id, r.checked_in_at, e.title,
-                    COALESCE(p.full_name, :anon) AS attendee
-               FROM registrations r
-               JOIN events e ON e.id = r.event_id
+        $t = Database::selectOne(
+            'SELECT r.id, r.checked_in_at, r.status, e.title, e.organizer_id, COALESCE(p.full_name, :anon) AS attendee
+               FROM registrations r JOIN events e ON e.id = r.event_id
                LEFT JOIN profiles p ON p.id = r.user_id
               WHERE r.ticket_code = :code',
             ['code' => $code, 'anon' => 'Участник']
         );
-
-        if ($ticket === null) {
-            Response::error('not_found', 'Билет не найден', 404);
-            return;
+        if ($t === null) {
+            CoreSec::err('Билет не найден', 404);
         }
-
-        if ($ticket['checked_in_at'] !== null) {
-            Response::json([
-                'already' => true,
-                'event_title' => $ticket['title'],
-                'attendee' => $ticket['attendee'],
-                'checked_in_at' => $ticket['checked_in_at'],
-            ]);
-            return;
+        CoreSec::ownerOrAdmin($u, $t['organizer_id']);
+        if ($t['status'] === 'cancelled') {
+            CoreSec::err('Регистрация отменена', 409);
         }
-
-        Database::execute(
-            "UPDATE registrations
-                SET checked_in_at = now(), status = 'attended'
-              WHERE id = :id",
-            ['id' => $ticket['id']]
-        );
-
-        Response::json([
-            'already' => false,
-            'event_title' => $ticket['title'],
-            'attendee' => $ticket['attendee'],
-            'checked_in_at' => date(DATE_ATOM),
-        ], 200);
+        if ($t['checked_in_at'] !== null) {
+            CoreSec::json(['already' => true, 'event_title' => $t['title'], 'attendee' => $t['attendee'], 'checked_in_at' => $t['checked_in_at']]);
+        }
+        Database::execute("UPDATE registrations SET checked_in_at = NOW(), status = 'attended' WHERE id = :id", ['id' => $t['id']]);
+        CoreSec::json(['already' => false, 'event_title' => $t['title'], 'attendee' => $t['attendee'], 'checked_in_at' => date(DATE_ATOM)]);
     }
 
-    public static function attendanceReport(): void
+    public static function attendanceReport(): never
     {
-        Auth::requireToken();
-
+        $u = CoreSec::auth();
+        CoreSec::role($u, ['admin']);
         $rows = Database::select(
-            "SELECT e.title AS event,
-                    " . Database::formatDateTime('e.starts_at') . " AS starts_at,
-                    COUNT(r.id) AS registered,
-                    COUNT(r.checked_in_at) AS attended
-               FROM events e
-               LEFT JOIN registrations r ON r.event_id = e.id
-              GROUP BY e.id, e.title, e.starts_at
-              ORDER BY e.starts_at DESC"
+            "SELECT e.title, DATE_FORMAT(e.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
+                    COUNT(r.id) AS registered, COUNT(r.checked_in_at) AS attended
+               FROM events e LEFT JOIN registrations r ON r.event_id = e.id
+              GROUP BY e.id, e.title, e.starts_at ORDER BY e.starts_at DESC"
         );
-
         Response::csv('attendance.csv', ['Мероприятие', 'Начало', 'Записей', 'Пришло'], $rows);
     }
 }

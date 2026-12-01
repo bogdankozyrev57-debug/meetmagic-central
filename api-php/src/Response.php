@@ -4,38 +4,31 @@ declare(strict_types=1);
 
 namespace Sbor;
 
-/**
- * Единый формат JSON-ответов REST API.
- */
+/** Тонкая обёртка над CoreSec (совместимость) + CSV-выгрузка. */
 final class Response
 {
-    /**
-     * @param mixed $data
-     */
-    public static function json($data, int $status = 200): void
+    public static function json(array $data, int $status = 200): never
     {
-        http_response_code($status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('X-Content-Type-Options: nosniff');
-        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        CoreSec::json($data, $status);
     }
 
-    public static function error(string $code, string $message, int $status): void
+    public static function error(string $message, int $status, array $fields = []): never
     {
-        self::json(['error' => ['code' => $code, 'message' => $message]], $status);
+        CoreSec::err($message, $status, $fields);
     }
 
-    public static function csv(string $filename, array $header, array $rows): void
+    public static function csv(string $filename, array $header, array $rows): never
     {
         http_response_code(200);
         header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
-
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^a-z0-9._-]/i', '', $filename) . '"');
         $out = fopen('php://output', 'w');
         fputcsv($out, $header);
         foreach ($rows as $row) {
-            fputcsv($out, array_values($row));
+            // защита от CSV-инъекций в Excel
+            fputcsv($out, array_map(static fn($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, array_values($row)));
         }
         fclose($out);
+        exit;
     }
 }
