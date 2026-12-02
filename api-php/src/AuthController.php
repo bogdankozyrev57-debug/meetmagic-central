@@ -23,7 +23,7 @@ final class AuthController
     public static function register(array $b): never
     {
         $email = CoreSec::email($b['email'] ?? null);
-        $password = CoreSec::str($b['password'] ?? null, 'password', 8, 128);
+        $password = CoreSec::password($b['password'] ?? null, 8);
         $name = CoreSec::str($b['full_name'] ?? null, 'full_name', 2, 100);
 
         if (Database::selectOne('SELECT id FROM accounts WHERE email = :e', ['e' => $email])) {
@@ -34,7 +34,8 @@ final class AuthController
         $admins = array_filter(array_map('trim', explode(',', mb_strtolower((string) Env::get('ADMIN_EMAILS', '')))));
         $role = in_array($email, $admins, true) ? 'admin' : 'user';
 
-        Database::tx(static function () use ($id, $email, $password, $name, $role): void {
+        try {
+            Database::tx(static function () use ($id, $email, $password, $name, $role): void {
             Database::execute('INSERT INTO profiles (id, full_name) VALUES (:id, :n)', ['id' => $id, 'n' => $name]);
             Database::execute(
                 'INSERT INTO accounts (id, email, password_hash) VALUES (:id, :e, :h)',
@@ -46,7 +47,14 @@ final class AuthController
                 Database::execute('INSERT INTO user_roles (id, user_id, role) VALUES (:rid, :uid, :r)',
                     ['rid' => CoreSec::newUuid(), 'uid' => $id, 'r' => 'admin']);
             }
-        });
+            });
+        } catch (\PDOException $e) {
+            // Уникальный индекс закрывает и одновременные регистрации одной почты.
+            if (($e->errorInfo[1] ?? null) === 1062) {
+                CoreSec::err('Validation', 422, ['email' => 'taken']);
+            }
+            throw $e;
+        }
 
         self::startSession($id, $role, $name);
         CoreSec::json(['user' => $_SESSION['user']], 201);
@@ -55,7 +63,7 @@ final class AuthController
     public static function login(array $b): never
     {
         $email = CoreSec::email($b['email'] ?? null);
-        $password = CoreSec::str($b['password'] ?? null, 'password', 1, 128);
+        $password = CoreSec::password($b['password'] ?? null, 1);
 
         $acc = Database::selectOne(
             'SELECT a.id, a.password_hash, p.full_name FROM accounts a JOIN profiles p ON p.id = a.id WHERE a.email = :e',
@@ -75,7 +83,7 @@ final class AuthController
         CoreSec::session();
         $_SESSION = [];
         session_regenerate_id(true);
-        CoreSec::json(['ok' => true]);
+        CoreSec::json(['ok' => true, 'csrfToken' => CoreSec::csrfToken()]);
     }
 
     public static function me(): never
@@ -90,5 +98,6 @@ final class AuthController
         session_regenerate_id(true); // защита от фиксации сессии
         $_SESSION['user'] = ['id' => $id, 'role' => $role, 'name' => $name];
         unset($_SESSION['csrf']); // новый CSRF-токен после входа
+        CoreSec::csrfToken();
     }
 }

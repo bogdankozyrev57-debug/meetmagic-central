@@ -11,7 +11,7 @@ final class AdminController
     {
         CoreSec::role(CoreSec::auth(), ['admin']);
         $sort = CoreSec::sortCol($q['sort'] ?? null, ['created_at', 'full_name', 'email'], 'created_at');
-        $dir = CoreSec::sortCol(strtoupper((string) ($q['dir'] ?? '')), ['ASC', 'DESC'], 'DESC');
+        $dir = CoreSec::sortCol(is_string($q['dir'] ?? null) ? strtoupper($q['dir']) : null, ['ASC', 'DESC'], 'DESC');
         $rows = Database::select(
             "SELECT p.id, p.full_name, a.email, p.created_at,
                     GROUP_CONCAT(r.role ORDER BY r.role) AS roles
@@ -29,7 +29,7 @@ final class AdminController
         CoreSec::role($u, ['admin']);
         $id = CoreSec::uuid($rawId);
         $role = CoreSec::enum($b['role'] ?? null, 'role', Validator::ROLES);
-        $grant = filter_var($b['grant'] ?? true, FILTER_VALIDATE_BOOL);
+        $grant = CoreSec::boolean($b['grant'] ?? true, 'grant');
         if ($id === $u['id'] && $role === 'admin' && !$grant) {
             CoreSec::err('Нельзя снять роль admin с себя', 422);
         }
@@ -48,11 +48,6 @@ final class AdminController
     public static function sync(): never
     {
         CoreSec::role(CoreSec::auth(), ['admin']);
-        try {
-            CoreSec::json(['message' => Sync::run()]);
-        } catch (\Throwable $e) {
-            error_log('[sbor-sync] ' . $e->getMessage());
-            CoreSec::err('Синхронизация не удалась', 502);
-        }
+        CoreSec::err('Импорт облачного SQL отключён для сохранения локальных аккаунтов', 410);
     }
 }

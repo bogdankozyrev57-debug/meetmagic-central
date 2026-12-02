@@ -14,6 +14,8 @@ export const Route = createFileRoute("/_authenticated/tickets")({
   head: () => ({
     meta: [
       { title: "Мои билеты — Сбор" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         name: "description",
         content: "Электронные QR-билеты на мероприятия, на которые вы зарегистрировались.",

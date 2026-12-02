@@ -23,7 +23,6 @@ use Sbor\CheckinController as Checkin;
 use Sbor\CoreSec;
 use Sbor\Env;
 use Sbor\EventsController as Events;
-use Sbor\Sync;
 
 ini_set('display_errors', '0');
 CoreSec::headers((string) Env::get('FRONTEND_ORIGIN', 'http://localhost:8080'));
@@ -36,25 +35,29 @@ if ($method === 'OPTIONS') {
 
 // Путь относительно папки public (работает и в http://localhost/my-api/api-php/public)
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-$base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
-if ($base !== '' && str_starts_with($path, $base)) {
+$scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
+// Встроенный PHP router для .csv может поставить SCRIPT_NAME равным URL отчёта.
+$base = str_ends_with($scriptName, '/index.php') ? rtrim(dirname($scriptName), '/') : '';
+if ($base !== '' && str_starts_with($path, $base . '/')) {
     $path = substr($path, strlen($base));
 }
 $path = '/' . trim(preg_replace('#^/index\.php#', '', $path), '/');
 
-if (Env::get('SYNC_AUTO', '0') === '1') {
-    Sync::runIfStale();
-}
-
 $body = [];
-if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-    $raw = file_get_contents('php://input') ?: '';
-    if ($raw !== '') {
-        $body = json_decode($raw, true);
-        if (!is_array($body)) {
-            CoreSec::err('Invalid JSON', 400);
+try {
+    CoreSec::checkCsrf();
+    if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        $raw = file_get_contents('php://input') ?: '';
+        if ($raw !== '') {
+            $body = json_decode($raw, true);
+            if (!is_array($body) || !str_starts_with(ltrim($raw), '{')) {
+                CoreSec::err('Invalid JSON', 400);
+            }
         }
     }
+} catch (Throwable $e) {
+    error_log('[sbor-api] ' . get_class($e) . ': ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+    CoreSec::err('Внутренняя ошибка сервиса', 500);
 }
 
 const U = '([0-9a-fA-F-]{36})';
@@ -82,7 +85,6 @@ $routes = [
 ];
 
 try {
-    CoreSec::checkCsrf();
     foreach ($routes as [$m, $re, $handler]) {
         if ($m === $method && preg_match($re, $path, $mm)) {
             $args = array_values(array_filter(array_slice($mm, 1), static fn($a) => $a !== '' && $a !== 'api/'));

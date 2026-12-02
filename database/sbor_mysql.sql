@@ -5,7 +5,8 @@ SET FOREIGN_KEY_CHECKS=0;
 CREATE DATABASE IF NOT EXISTS sbor DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE sbor;
 
-DROP TABLE IF EXISTS reviews, registrations, user_roles, events, profiles;
+-- Полный импорт пересоздаёт таблицы. Для существующей базы используйте migrations/001_accounts.sql.
+DROP TABLE IF EXISTS reviews, registrations, user_roles, accounts, events, profiles;
 
 CREATE TABLE profiles (
   id CHAR(36) PRIMARY KEY,
@@ -13,6 +14,17 @@ CREATE TABLE profiles (
   avatar_url TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB COMMENT='Профили пользователей';
+
+-- Почта и хеш пароля хранятся отдельно от публичного профиля.
+-- Старые облачные профили не получают вымышленных паролей: аккаунты создаются при регистрации.
+CREATE TABLE accounts (
+  id CHAR(36) PRIMARY KEY,
+  email VARCHAR(254) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_accounts_email (email),
+  CONSTRAINT fk_accounts_profile FOREIGN KEY (id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Аккаунты PHP: почта и хеш пароля';
 
 CREATE TABLE user_roles (
   id CHAR(36) PRIMARY KEY,

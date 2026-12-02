@@ -14,6 +14,8 @@ export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
       { title: "Вход и регистрация — Сбор" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         name: "description",
         content: "Войдите в Сбор, чтобы регистрироваться на мероприятия и получать QR-билеты.",
@@ -119,9 +121,7 @@ function AuthPage() {
               </span>
               {sent ? (
                 <>
-                  <h1 className="mt-5 font-display text-2xl font-semibold">
-                    Подтвердите почту
-                  </h1>
+                  <h1 className="mt-5 font-display text-2xl font-semibold">Подтвердите почту</h1>
                   <p className="mt-2 text-sm text-muted-foreground">
                     Мы отправили письмо на <span className="text-foreground">{email}</span>.
                     Перейдите по ссылке из письма, чтобы завершить регистрацию.

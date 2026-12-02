@@ -32,11 +32,14 @@ final class Validator
             'address' => CoreSec::str($b['address'] ?? null, 'address', 3, 255),
             'lat' => isset($b['lat']) && $b['lat'] !== '' ? CoreSec::num($b['lat'], 'lat', -90, 90) : null,
             'lng' => isset($b['lng']) && $b['lng'] !== '' ? CoreSec::num($b['lng'], 'lng', -180, 180) : null,
-            'capacity' => (int) CoreSec::num($b['capacity'] ?? 100, 'capacity', 1, 100000),
+            'capacity' => CoreSec::intId($b['capacity'] ?? 100, 'capacity'),
             'price' => CoreSec::num($b['price'] ?? 0, 'price', 0, 1000000),
             'cover_url' => CoreSec::url($b['cover_url'] ?? null, 'cover_url'),
-            'is_published' => filter_var($b['is_published'] ?? true, FILTER_VALIDATE_BOOL) ? 1 : 0,
+            'is_published' => CoreSec::boolean($b['is_published'] ?? true, 'is_published') ? 1 : 0,
         ];
+        if ($e['capacity'] > 100000) {
+            CoreSec::err('Validation', 422, ['capacity' => '1..100000']);
+        }
         if ($e['ends_at'] !== null && $e['ends_at'] < $e['starts_at']) {
             CoreSec::err('Validation', 422, ['ends_at' => 'must be after starts_at']);
         }

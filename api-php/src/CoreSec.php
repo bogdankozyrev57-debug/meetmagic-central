@@ -15,6 +15,7 @@ final class CoreSec
         header('X-Content-Type-Options: nosniff');
         header('X-Frame-Options: DENY');
         header('Referrer-Policy: no-referrer');
+        header('Cache-Control: no-store');
         // CORS только для точного совпадения Origin (без «*», т.к. используются куки)
         if ($origin !== '' && ($_SERVER['HTTP_ORIGIN'] ?? '') === $origin) {
             header("Access-Control-Allow-Origin: $origin");
@@ -40,6 +41,8 @@ final class CoreSec
     public static function session(): void
     {
         if (session_status() === PHP_SESSION_NONE) {
+            ini_set('session.use_strict_mode', '1');
+            ini_set('session.use_only_cookies', '1');
             session_set_cookie_params([
                 'lifetime' => 0, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax',
                 'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
@@ -75,6 +78,15 @@ final class CoreSec
         if (!is_array($u) || empty($u['id']) || empty($u['role'])) {
             self::err('Unauthorized', 401);
         }
+        // Роли проверяются в БД на каждом запросе: снятая роль не остаётся в старой сессии.
+        $profile = Database::selectOne('SELECT full_name FROM profiles WHERE id = :id', ['id' => $u['id']]);
+        if ($profile === null) {
+            $_SESSION = [];
+            self::err('Unauthorized', 401);
+        }
+        $u['role'] = AuthController::primaryRole((string) $u['id']);
+        $u['name'] = (string) ($profile['full_name'] ?? '');
+        $_SESSION['user'] = $u;
         return $u;
     }
 
@@ -145,7 +157,7 @@ final class CoreSec
             self::err('Validation', 422, [$f => 'number']);
         }
         $n = (float) $v;
-        if ($n < $min || $n > $max) {
+        if (!is_finite($n) || $n < $min || $n > $max) {
             self::err('Validation', 422, [$f => "$min..$max"]);
         }
         return $n;
@@ -154,11 +166,36 @@ final class CoreSec
     public static function dateTime(mixed $v, string $f): string
     {
         $t = self::str($v, $f, 10, 40);
-        $ts = strtotime($t);
-        if ($ts === false) {
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})?$/', $t)) {
             self::err('Validation', 422, [$f => 'datetime']);
         }
-        return date('Y-m-d H:i:s', $ts);
+        try {
+            $date = new \DateTimeImmutable($t);
+            $errors = \DateTimeImmutable::getLastErrors();
+            if ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) {
+                self::err('Validation', 422, [$f => 'datetime']);
+            }
+        } catch (\Exception) {
+            self::err('Validation', 422, [$f => 'datetime']);
+        }
+        return $date->format('Y-m-d H:i:s');
+    }
+
+    public static function boolean(mixed $v, string $f): bool
+    {
+        if (!in_array($v, [true, false, 1, 0, '1', '0', 'true', 'false'], true)) {
+            self::err('Validation', 422, [$f => 'boolean']);
+        }
+        return in_array($v, [true, 1, '1', 'true'], true);
+    }
+
+    /** Не обрезать пароль и не менять пробелы; bcrypt учитывает не более 72 байтов. */
+    public static function password(mixed $v, int $min): string
+    {
+        if (!is_string($v) || mb_strlen($v) < $min || strlen($v) > 72 || str_contains($v, "\0")) {
+            self::err('Validation', 422, ['password' => "$min characters minimum, 72 bytes maximum"]);
+        }
+        return $v;
     }
 
     public static function url(mixed $v, string $f): ?string

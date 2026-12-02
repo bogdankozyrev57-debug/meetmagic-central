@@ -43,7 +43,8 @@ final class Database
     public static function select(string $sql, array $params = []): array
     {
         $stmt = self::connection()->prepare($sql);
-        $stmt->execute($params);
+        self::bind($stmt, $params);
+        $stmt->execute();
         return $stmt->fetchAll();
     }
 
@@ -56,8 +57,23 @@ final class Database
     public static function execute(string $sql, array $params = []): int
     {
         $stmt = self::connection()->prepare($sql);
-        $stmt->execute($params);
+        self::bind($stmt, $params);
+        $stmt->execute();
         return $stmt->rowCount();
+    }
+
+    /** Числа (включая LIMIT/OFFSET) не передаются как строки при native prepares. */
+    private static function bind(\PDOStatement $stmt, array $params): void
+    {
+        foreach ($params as $key => $value) {
+            $type = match (true) {
+                $value === null => PDO::PARAM_NULL,
+                is_int($value) => PDO::PARAM_INT,
+                is_bool($value) => PDO::PARAM_BOOL,
+                default => PDO::PARAM_STR,
+            };
+            $stmt->bindValue(is_int($key) ? $key + 1 : ':' . $key, $value, $type);
+        }
     }
 
     public static function tx(callable $fn): mixed

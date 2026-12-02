@@ -29,9 +29,9 @@ final class EventsController
 
         // Поле и направление сортировки — только из whitelist
         $sort = CoreSec::sortCol($q['sort'] ?? null, self::SORT, 'starts_at');
-        $dir = CoreSec::sortCol(strtoupper((string) ($q['dir'] ?? '')), ['ASC', 'DESC'], 'ASC');
+        $dir = CoreSec::sortCol(is_string($q['dir'] ?? null) ? strtoupper($q['dir']) : null, ['ASC', 'DESC'], 'ASC');
         $limit = min(100, max(1, (int) ($q['limit'] ?? 20)));
-        $page = max(1, (int) ($q['page'] ?? 1));
+        $page = min(1000000, max(1, (int) ($q['page'] ?? 1)));
         $sql .= " ORDER BY $sort $dir LIMIT :lim OFFSET :off";
         $params['lim'] = $limit;
         $params['off'] = ($page - 1) * $limit;
@@ -140,6 +140,7 @@ final class EventsController
     public static function reviews(string $rawId): never
     {
         $id = CoreSec::uuid($rawId);
+        self::requirePublished($id);
         $rows = Database::select(
             'SELECT r.id, r.rating, r.comment, r.created_at, COALESCE(p.full_name, :anon) AS author
                FROM reviews r LEFT JOIN profiles p ON p.id = r.user_id
@@ -153,6 +154,7 @@ final class EventsController
     {
         $u = CoreSec::auth();
         $id = CoreSec::uuid($rawId);
+        self::requirePublished($id);
         $rating = CoreSec::intId($b['rating'] ?? null, 'rating');
         if ($rating > 5) {
             CoreSec::err('Validation', 422, ['rating' => '1..5']);
@@ -190,6 +192,13 @@ final class EventsController
         $att = (int) $row['attended'];
         CoreSec::json(['event_id' => $id, 'registered' => $reg, 'attended' => $att,
             'attendance_rate' => $reg > 0 ? round($att / $reg * 100, 1) : 0.0]);
+    }
+
+    private static function requirePublished(string $id): void
+    {
+        if (Database::selectOne('SELECT id FROM events WHERE id = :id AND is_published = 1', ['id' => $id]) === null) {
+            CoreSec::err('Мероприятие не найдено', 404);
+        }
     }
 
     /** 404 если нет записи, 403 если не владелец и не admin. */

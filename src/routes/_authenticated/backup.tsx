@@ -27,6 +27,8 @@ export const Route = createFileRoute("/_authenticated/backup")({
   head: () => ({
     meta: [
       { title: "Резервные копии базы — Сбор" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         name: "description",
         content: "Хранение и открытие резервных копий базы данных прямо в аккаунте проекта.",
@@ -173,8 +175,8 @@ function BackupPage() {
             </p>
           ) : !files.data?.length ? (
             <p className="px-2 py-4 text-sm text-muted-foreground">
-              Копий пока нет. Нажмите «Создать копию» — файл появится здесь и будет храниться
-              в аккаунте проекта.
+              Копий пока нет. Нажмите «Создать копию» — файл появится здесь и будет храниться в
+              аккаунте проекта.
             </p>
           ) : (
             <ul>

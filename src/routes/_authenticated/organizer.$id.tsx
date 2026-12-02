@@ -18,6 +18,8 @@ export const Route = createFileRoute("/_authenticated/organizer/$id")({
   head: () => ({
     meta: [
       { title: "Участники и QR-вход — Сбор" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         name: "description",
         content: "Список участников, отметка прихода по QR-коду и статистика посещаемости.",
@@ -121,9 +123,7 @@ function ManageEventPage() {
   const names = data?.names ?? {};
   const attended = registrations.filter((r) => r.checked_in_at).length;
   const fill = Math.round((registrations.length / Math.max(event.capacity, 1)) * 100);
-  const attendance = registrations.length
-    ? Math.round((attended / registrations.length) * 100)
-    : 0;
+  const attendance = registrations.length ? Math.round((attended / registrations.length) * 100) : 0;
   const avgRating = reviews.length
     ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
     : "—";

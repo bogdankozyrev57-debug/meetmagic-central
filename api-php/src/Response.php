@@ -26,7 +26,7 @@ final class Response
         fputcsv($out, $header);
         foreach ($rows as $row) {
             // защита от CSV-инъекций в Excel
-            fputcsv($out, array_map(static fn($c) => is_string($c) && preg_match('/^[=+\-@]/', $c) ? "'" . $c : $c, array_values($row)));
+            fputcsv($out, array_map(static fn($c) => is_string($c) && preg_match('/^(?:[\t\r\n]|\s*[=+\-@])/', $c) ? "'" . $c : $c, array_values($row)));
         }
         fclose($out);
         exit;
