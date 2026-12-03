@@ -71,6 +71,20 @@
       "when": 1793893300411,
       "tag": "0009_error_logs_table",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796312137276,
+      "tag": "0010_tighten_profiles_logs_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796312147317,
+      "tag": "0011_error_logs_source_length",
+      "breakpoints": true
     }
   ]
 }
