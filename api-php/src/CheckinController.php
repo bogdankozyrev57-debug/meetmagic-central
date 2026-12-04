@@ -28,10 +28,10 @@ final class CheckinController
             CoreSec::err('Регистрация отменена', 409);
         }
         if ($t['checked_in_at'] !== null) {
-            CoreSec::json(['already' => true, 'event_title' => $t['title'], 'attendee' => $t['attendee'], 'checked_in_at' => $t['checked_in_at']]);
+            CoreSec::json(['already' => true, 'event_title' => $t['title'], 'attendee' => $t['attendee'], 'checked_in_at' => Fmt::ts($t['checked_in_at'])]);
         }
-        Database::execute("UPDATE registrations SET checked_in_at = NOW(), status = 'attended' WHERE id = :id", ['id' => $t['id']]);
-        CoreSec::json(['already' => false, 'event_title' => $t['title'], 'attendee' => $t['attendee'], 'checked_in_at' => date(DATE_ATOM)]);
+        Database::execute("UPDATE registrations SET checked_in_at = UTC_TIMESTAMP(), status = 'attended' WHERE id = :id", ['id' => $t['id']]);
+        CoreSec::json(['already' => false, 'event_title' => $t['title'], 'attendee' => $t['attendee'], 'checked_in_at' => gmdate('Y-m-d\TH:i:s\Z')]);
     }
 
     public static function attendanceReport(): never

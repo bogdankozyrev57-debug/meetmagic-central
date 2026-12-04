@@ -39,12 +39,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageShell } from "@/components/PageShell";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { useAuth } from "@/lib/auth";
 import { reportAppError } from "@/lib/error-log";
 import { formatDateTime } from "@/lib/format";
 import { CATEGORIES, type EventRow } from "@/lib/events";
-import { geocodeAddress } from "@/lib/geocode.functions";
 import {
   describeDbError,
   validateEventForm,
@@ -110,13 +109,8 @@ function OrganizerPage() {
     enabled: Boolean(user),
     queryFn: async () => {
       if (!user) return [];
-      const { data: events, error } = await supabase
-        .from("events")
-        .select("*")
-        .eq("organizer_id", user.id)
-        .order("starts_at", { ascending: true });
-      if (error) throw error;
-      return (events ?? []) as unknown as EventRow[];
+      const result = await api<{ items: EventRow[] }>("/api/me/events");
+      return result.items;
     },
   });
 

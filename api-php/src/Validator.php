@@ -9,7 +9,7 @@ final class Validator
 {
     public const ROLES = ['admin', 'organizer', 'user'];
     public const REG_STATUSES = ['registered', 'attended', 'cancelled'];
-    public const CATEGORIES = ['Конференция', 'Воркшоп', 'Нетворкинг', 'Спорт', 'Концерт', 'Выставка', 'Другое'];
+    public const CATEGORIES = ['Конференция', 'Воркшоп', 'Нетворкинг', 'Спорт', 'Концерт', 'Встреча'];
 
     public static function ticketCode(mixed $v): string
     {
@@ -23,13 +23,13 @@ final class Validator
     public static function event(array $b): array
     {
         $e = [
-            'title' => CoreSec::str($b['title'] ?? null, 'title', 3, 255),
-            'description' => CoreSec::str($b['description'] ?? null, 'description', 10, 5000),
+            'title' => CoreSec::str($b['title'] ?? null, 'title', 3, 120),
+            'description' => CoreSec::str($b['description'] ?? '', 'description', 0, 2000),
             'category' => CoreSec::enum($b['category'] ?? null, 'category', self::CATEGORIES),
             'starts_at' => CoreSec::dateTime($b['starts_at'] ?? null, 'starts_at'),
             'ends_at' => isset($b['ends_at']) && $b['ends_at'] !== '' ? CoreSec::dateTime($b['ends_at'], 'ends_at') : null,
-            'venue_name' => CoreSec::str($b['venue_name'] ?? null, 'venue_name', 2, 255),
-            'address' => CoreSec::str($b['address'] ?? null, 'address', 3, 255),
+            'venue_name' => CoreSec::str($b['venue_name'] ?? '', 'venue_name', 0, 160),
+            'address' => CoreSec::str($b['address'] ?? '', 'address', 0, 240),
             'lat' => isset($b['lat']) && $b['lat'] !== '' ? CoreSec::num($b['lat'], 'lat', -90, 90) : null,
             'lng' => isset($b['lng']) && $b['lng'] !== '' ? CoreSec::num($b['lng'], 'lng', -180, 180) : null,
             'capacity' => CoreSec::intId($b['capacity'] ?? 100, 'capacity'),

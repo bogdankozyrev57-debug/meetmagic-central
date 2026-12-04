@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageShell } from "@/components/PageShell";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/lib/auth";
+import { api } from "@/lib/apiClient";
+import { useAuth, type AppUser } from "@/lib/auth";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -51,7 +51,7 @@ function AuthPage() {
   const [lastName, setLastName] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
-  const { user, loading } = useAuth();
+  const { user, loading, setUser } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -87,19 +87,23 @@ function AuthPage() {
         const issue = passwordIssue(password);
         if (issue) throw new Error(issue);
         if (password !== confirm) throw new Error("Пароли не совпадают");
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            emailRedirectTo: window.location.origin,
-            data: { full_name: `${firstName.trim()} ${lastName.trim()}`.trim() },
-          },
+        const result = await api<{ user: AppUser }>("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            email,
+            password,
+            full_name: `${firstName.trim()} ${lastName.trim()}`.trim(),
+          }),
         });
-        if (error) throw error;
-        setSent(true);
+        setUser(result.user);
+        toast.success("Аккаунт создан. Добро пожаловать!");
+        navigate({ to: "/tickets" });
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        const result = await api<{ user: AppUser }>("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+        setUser(result.user);
         toast.success("Добро пожаловать!");
         navigate({ to: "/tickets" });
       }

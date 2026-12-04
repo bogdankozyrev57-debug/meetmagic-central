@@ -14,7 +14,7 @@ import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { useAuth } from "@/lib/auth";
 import { deleteAvatar, getAvatarUrl, uploadAvatar } from "@/lib/avatars";
 import { ROLE_NAME, useRole } from "@/lib/roles";
@@ -37,7 +37,7 @@ export const Route = createFileRoute("/_authenticated/profile")({
 });
 
 function ProfilePage() {
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
   const { roles } = useRole();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -45,27 +45,23 @@ function ProfilePage() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Профиль и счётчики: RLS вернёт только собственные билеты и мероприятия
+  // PHP возвращает только профиль и счётчики текущей сессии.
   const { data } = useQuery({
     queryKey: ["profile", user?.id],
     enabled: Boolean(user),
     queryFn: async () => {
-      const [profile, tickets, events] = await Promise.all([
-        supabase.from("profiles").select("full_name, avatar_url").eq("id", user!.id).maybeSingle(),
-        supabase
-          .from("registrations")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", user!.id),
-        supabase
-          .from("events")
-          .select("id", { count: "exact", head: true })
-          .eq("organizer_id", user!.id),
-      ]);
+      const profile = await api<{
+        full_name: string;
+        has_avatar: boolean;
+        avatar_version: string;
+        tickets: number;
+        events: number;
+      }>("/api/me/profile");
       return {
-        fullName: profile.data?.full_name ?? "",
-        avatar: profile.data?.avatar_url ?? null,
-        tickets: tickets.count ?? 0,
-        events: events.count ?? 0,
+        fullName: profile.full_name,
+        avatar: profile.has_avatar ? profile.avatar_version : null,
+        tickets: profile.tickets,
+        events: profile.events,
       };
     },
   });

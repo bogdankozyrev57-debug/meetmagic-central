@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageShell } from "@/components/PageShell";
 import { QrScanner } from "@/components/QrScanner";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { formatDateTime } from "@/lib/format";
 import type { EventRow, RegistrationRow, ReviewRow } from "@/lib/events";
 
@@ -43,30 +43,15 @@ function ManageEventPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["manage-event", id],
     queryFn: async () => {
-      const [eventRes, regsRes, reviewsRes] = await Promise.all([
-        supabase.from("events").select("*").eq("id", id).maybeSingle(),
-        supabase
-          .from("registrations")
-          .select("*")
-          .eq("event_id", id)
-          .order("created_at", { ascending: false }),
-        supabase.from("reviews").select("*").eq("event_id", id),
-      ]);
-      const event = eventRes.data as unknown as EventRow | null;
-      const registrations = (regsRes.data ?? []) as unknown as RegistrationRow[];
-      const reviews = (reviewsRes.data ?? []) as unknown as ReviewRow[];
-      const ids = Array.from(new Set(registrations.map((r) => r.user_id)));
-      let names: Record<string, string> = {};
-      if (ids.length > 0) {
-        const { data: profiles } = await supabase
-          .from("profiles")
-          .select("id, full_name")
-          .in("id", ids);
-        names = Object.fromEntries(
-          (profiles ?? []).map((p) => [p.id as string, (p.full_name as string) || "Участник"]),
-        );
-      }
-      return { event, registrations, reviews, names };
+      const result = await api<{
+        event: EventRow;
+        registrations: (RegistrationRow & { attendee: string })[];
+        reviews: ReviewRow[];
+      }>(`/api/me/events/${id}`);
+      return {
+        ...result,
+        names: Object.fromEntries(result.registrations.map((r) => [r.user_id, r.attendee])),
+      };
     },
   });
 
@@ -74,22 +59,23 @@ function ManageEventPage() {
     async (code: string) => {
       if (!code || busy) return;
       setBusy(true);
-      const { data: result, error } = await supabase.rpc("check_in_ticket", {
-        _ticket_code: code,
-      });
-      setBusy(false);
-      if (error) {
-        toast.error(error.message || "Билет не принят");
-        return;
+      try {
+        const row = await api<{ already: boolean; attendee: string }>("/api/checkin", {
+          method: "POST",
+          body: JSON.stringify({ ticket_code: code }),
+        });
+        if (row.already) {
+          toast.warning(`Билет уже был отмечен: ${row.attendee}`);
+        } else {
+          toast.success(`Вход подтверждён: ${row.attendee}`);
+        }
+        setManualCode("");
+        queryClient.invalidateQueries({ queryKey: ["manage-event", id] });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Билет не принят");
+      } finally {
+        setBusy(false);
       }
-      const row = Array.isArray(result) ? result[0] : result;
-      if (row?.already) {
-        toast.warning(`Билет уже был отмечен: ${row.attendee}`);
-      } else {
-        toast.success(`Вход подтверждён: ${row?.attendee ?? "участник"}`);
-      }
-      setManualCode("");
-      queryClient.invalidateQueries({ queryKey: ["manage-event", id] });
     },
     [busy, id, queryClient],
   );

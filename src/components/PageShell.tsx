@@ -15,7 +15,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { useAuth } from "@/lib/auth";
 import { ROLE_NAME, useRole } from "@/lib/roles";
 
@@ -25,7 +25,7 @@ import { ROLE_NAME, useRole } from "@/lib/roles";
  * ТОЛЬКО по нажатию на три чёрточки — на любом экране (телефон, планшет, компьютер).
  */
 export function PageShell({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, setUser } = useAuth();
   const { role, isAdmin } = useRole();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -43,8 +43,9 @@ export function PageShell({ children }: { children: ReactNode }) {
   async function handleSignOut() {
     setOpen(false);
     await queryClient.cancelQueries();
+    await api("/api/auth/logout", { method: "POST" });
+    setUser(null);
     queryClient.clear();
-    await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
   }
 

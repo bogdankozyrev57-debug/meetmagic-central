@@ -12,7 +12,7 @@ import { Check, Lock, X } from "lucide-react";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { useAuth } from "@/lib/auth";
 import { useRole } from "@/lib/roles";
 
@@ -70,19 +70,15 @@ function AccessPage() {
   const { isAdmin, isOrganizer } = useRole();
   const level: Level = !user ? "guest" : isAdmin ? "admin" : isOrganizer ? "organizer" : "user";
 
-  // Живые запросы: одна и та же выборка возвращает разное число строк в зависимости от роли
+  // PHP возвращает только те счётчики, которые разрешены текущей роли.
   const { data, isLoading } = useQuery({
     queryKey: ["access-counts", user?.id, level],
-    queryFn: async () => {
-      const count = async (table: "events" | "registrations" | "reviews" | "user_roles") => {
-        const { count, error } = await supabase.from(table).select("id", { count: "exact", head: true });
-        return error ? null : count ?? 0;
-      };
-      const [events, registrations, reviews, roles] = await Promise.all([
-        count("events"), count("registrations"), count("reviews"), count("user_roles"),
-      ]);
-      return { events, registrations, reviews, roles };
-    },
+    queryFn: () => api<{
+      events: number;
+      registrations: number | null;
+      reviews: number;
+      roles: number | null;
+    }>("/api/access/counts"),
   });
 
   const col = LEVELS.indexOf(level) + 1;

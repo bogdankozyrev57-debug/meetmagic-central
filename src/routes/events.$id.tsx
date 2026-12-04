@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageShell } from "@/components/PageShell";
 import { TicketQr } from "@/components/TicketQr";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { useAuth } from "@/lib/auth";
 import { reportAppError } from "@/lib/error-log";
 import { formatDateTime, formatPrice } from "@/lib/format";
@@ -47,11 +47,7 @@ function EventPage() {
 
   const eventQuery = useQuery({
     queryKey: ["event", id],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("events").select("*").eq("id", id).maybeSingle();
-      if (error) throw error;
-      return data as unknown as EventRow | null;
-    },
+    queryFn: () => api<EventRow & { free_seats: number }>(`/api/events/${id}`),
   });
 
   const registrationQuery = useQuery({
@@ -59,14 +55,10 @@ function EventPage() {
     enabled: Boolean(user),
     queryFn: async () => {
       if (!user) return null;
-      const { data, error } = await supabase
-        .from("registrations")
-        .select("*")
-        .eq("event_id", id)
-        .eq("user_id", user.id)
-        .maybeSingle();
-      if (error) throw error;
-      return data as unknown as RegistrationRow | null;
+      const result = await api<{ registration: RegistrationRow | null }>(
+        `/api/me/registrations/${id}`,
+      );
+      return result.registration;
     },
   });
 

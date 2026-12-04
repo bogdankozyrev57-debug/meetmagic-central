@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EventCard } from "@/components/EventCard";
 import { PageShell } from "@/components/PageShell";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import type { EventRow } from "@/lib/events";
 
 export const Route = createFileRoute("/")({
@@ -41,23 +41,14 @@ function Index() {
 
   const term = query.trim();
 
-  // Поиск идёт через специальную функцию базы search_events (ищет по названию,
-  // описанию, площадке и адресу среди опубликованных); без запроса — вся афиша.
+  // PHP ищет по названию, описанию, площадке и адресу через prepared statements.
   const { data: events, isLoading, error: searchError, refetch } = useQuery({
     queryKey: ["events", "published", term],
     queryFn: async () => {
-      if (term) {
-        const { data, error } = await supabase.rpc("search_events", { _query: term });
-        if (error) throw error;
-        return (data ?? []) as unknown as EventRow[];
-      }
-      const { data, error } = await supabase
-        .from("events")
-        .select("*")
-        .eq("is_published", true)
-        .order("starts_at", { ascending: true });
-      if (error) throw error;
-      return data as unknown as EventRow[];
+      const result = await api<{ items: EventRow[] }>(
+        `/api/events?q=${encodeURIComponent(term)}&limit=100`,
+      );
+      return result.items;
     },
   });
 

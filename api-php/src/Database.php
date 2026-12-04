@@ -33,6 +33,8 @@ final class Database
                 PDO::ATTR_EMULATE_PREPARES => false,
                 PDO::ATTR_STRINGIFY_FETCHES => false,
             ]);
+            $tz = self::$pdo->prepare("SET time_zone = '+00:00'");
+            $tz->execute();
         } catch (PDOException $e) {
             throw new RuntimeException('DB connect failed: ' . $e->getMessage(), 0, $e);
         }

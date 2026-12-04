@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageShell } from "@/components/PageShell";
 import { TicketQr } from "@/components/TicketQr";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/apiClient";
 import { formatDateTime } from "@/lib/format";
 import type { EventRow, RegistrationRow } from "@/lib/events";
 
@@ -34,23 +34,10 @@ function TicketsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["my-tickets"],
     queryFn: async () => {
-      const { data: regs, error } = await supabase
-        .from("registrations")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      const registrations = (regs ?? []) as unknown as RegistrationRow[];
-      const ids = registrations.map((r) => r.event_id);
-      if (ids.length === 0) return [];
-      const { data: events } = await supabase.from("events").select("*").in("id", ids);
-      const byId = new Map(
-        ((events ?? []) as unknown as EventRow[]).map((event) => [event.id, event]),
-      );
-      return registrations
-        .map((registration) => ({ registration, event: byId.get(registration.event_id) }))
-        .filter((item): item is { registration: RegistrationRow; event: EventRow } =>
-          Boolean(item.event),
-        );
+      const result = await api<{
+        items: { registration: RegistrationRow; event: EventRow }[];
+      }>("/api/me/tickets");
+      return result.items;
     },
   });
 
