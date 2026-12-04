@@ -65,25 +65,10 @@ function EventPage() {
   const reviewsQuery = useQuery({
     queryKey: ["reviews", id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("reviews")
-        .select("*")
-        .eq("event_id", id)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      const reviews = (data ?? []) as unknown as ReviewRow[];
-      const ids = Array.from(new Set(reviews.map((r) => r.user_id)));
-      let names: Record<string, string> = {};
-      if (ids.length > 0) {
-        const { data: profiles } = await supabase
-          .from("profiles")
-          .select("id, full_name")
-          .in("id", ids);
-        names = Object.fromEntries(
-          (profiles ?? []).map((p) => [p.id as string, (p.full_name as string) || "Участник"]),
-        );
-      }
-      return reviews.map((r) => ({ ...r, author: names[r.user_id] ?? "Участник" }));
+      const result = await api<{ items: (ReviewRow & { author: string })[] }>(
+        `/api/events/${id}/reviews`,
+      );
+      return result.items;
     },
   });
 

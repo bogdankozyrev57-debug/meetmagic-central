@@ -165,7 +165,10 @@ function OrganizerPage() {
     }
     setGeoBusy(true);
     try {
-      const result = await geocodeAddress({ data: { address } });
+      const response = await api<{
+        result: { lat: number; lng: number; displayName: string } | null;
+      }>(`/api/geocode?address=${encodeURIComponent(address)}`);
+      const result = response.result;
       if (!result) {
         toast.error("Адрес не найден. Уточните город и улицу.");
         return;

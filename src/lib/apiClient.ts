@@ -1,7 +1,7 @@
 /** Единый клиент PHP REST API: cookie-сессии, CSRF и понятные ошибки. */
 const BASE = (
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env["VITE_API_URL"] ||
+  import.meta.env["VITE_API_BASE_URL"] ||
   "http://localhost/my-api/api-php/public"
 ).replace(/\/+$/, "");
 

@@ -79,17 +79,16 @@ function ProfilePage() {
   }, [data]);
 
   async function save() {
-    // Обновление разрешено только своей строки (политика profiles_update_own)
-    const { error } = await supabase
-      .from("profiles")
-      .update({ full_name: name.trim() })
-      .eq("id", user!.id);
-    if (error) {
+    try {
+      await api("/api/me/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ full_name: name.trim() }),
+      });
+      toast.success("Профиль обновлён");
+      queryClient.invalidateQueries({ queryKey: ["profile"] });
+    } catch {
       toast.error("Не удалось сохранить");
-      return;
     }
-    toast.success("Профиль обновлён");
-    queryClient.invalidateQueries({ queryKey: ["profile"] });
   }
 
   /** Выбранный файл сначала попадает в хранилище, затем путь — в профиль. */
