@@ -66,7 +66,7 @@ function ProfilePage() {
     },
   });
 
-  // Ссылка на файл аватара «подписанная» и действует ограниченное время
+  // PHP отдаёт аватар текущему владельцу по cookie-сессии; версия сбрасывает кеш.
   const avatarLink = useQuery({
     queryKey: ["avatar-url", data?.avatar],
     enabled: Boolean(data?.avatar),
@@ -91,7 +91,7 @@ function ProfilePage() {
     }
   }
 
-  /** Выбранный файл сначала попадает в хранилище, затем путь — в профиль. */
+  /** Выбранный файл сохраняется PHP, а его версия записывается в профиль. */
   async function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";

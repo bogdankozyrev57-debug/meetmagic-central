@@ -23,6 +23,7 @@ final class CoreSec
             header('Access-Control-Allow-Credentials: true');
             header('Access-Control-Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS');
             header('Access-Control-Allow-Headers: Content-Type,X-CSRF-Token,Accept');
+            header('Access-Control-Expose-Headers: Content-Disposition');
         }
     }
 

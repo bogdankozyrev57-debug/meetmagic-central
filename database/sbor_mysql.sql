@@ -5,8 +5,8 @@ SET FOREIGN_KEY_CHECKS=0;
 CREATE DATABASE IF NOT EXISTS sbor DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE sbor;
 
--- Полный импорт пересоздаёт таблицы. Для существующей базы используйте migrations/001_accounts.sql.
-DROP TABLE IF EXISTS reviews, registrations, user_roles, accounts, events, profiles;
+-- Полный импорт пересоздаёт таблицы. Для существующей базы используйте файлы из migrations/.
+DROP TABLE IF EXISTS error_logs, reviews, registrations, user_roles, accounts, events, profiles;
 
 CREATE TABLE profiles (
   id CHAR(36) PRIMARY KEY,
@@ -81,6 +81,18 @@ CREATE TABLE reviews (
   CONSTRAINT fk_rev_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
   CONSTRAINT fk_rev_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB COMMENT='Отзывы';
+
+CREATE TABLE error_logs (
+  id CHAR(36) PRIMARY KEY,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  user_id CHAR(36) NULL,
+  source VARCHAR(64) NOT NULL DEFAULT 'client',
+  message TEXT NOT NULL,
+  stack TEXT NULL,
+  url TEXT NULL,
+  user_agent VARCHAR(500) NULL,
+  KEY idx_error_logs_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Журнал ошибок клиента';
 
 INSERT INTO profiles (id, full_name, avatar_url, created_at) VALUES
 ('fa822928-5a24-4f2d-9165-6c57978e4933','Алексанр Redeviu',NULL,'2026-09-30 17:42:14'),

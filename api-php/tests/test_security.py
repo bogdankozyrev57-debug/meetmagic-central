@@ -344,6 +344,66 @@ class SecurityTests(unittest.TestCase):
         cells = [row[0] for row in csv.reader(io.StringIO(result.stdout))][1:]
         self.assertEqual(cells, ["' =1+1", "'\t=1", "'@SUM(1)", 'safe'])
 
+    def test_error_logs_migration_is_additive_and_repeatable(self):
+        before = self.sql('USE sbor; SELECT COUNT(*) FROM profiles; SELECT COUNT(*) FROM events;')
+        for _ in range(2):
+            self.sql((ROOT / 'database/migrations/002_error_logs.sql').read_text())
+        self.assertEqual(self.sql('USE sbor; SELECT COUNT(*) FROM profiles; SELECT COUNT(*) FROM events;'), before)
+        self.assertEqual(self.sql("USE sbor; SHOW TABLES LIKE 'error_logs';"), 'error_logs')
+
+    def test_participant_ticket_review_checkin_and_cancel_flow(self):
+        owner, _, _ = self.signup()
+        event_id = owner.request('POST', '/api/events', self.event(title='Participant flow'))[1]['id']
+        participant, _, _ = self.signup()
+        self.assertEqual(participant.request('POST', f'/api/events/{event_id}/register')[0], 201)
+        status, registration, _ = participant.request('GET', f'/api/me/registrations/{event_id}')
+        self.assertEqual(status, 200)
+        ticket = registration['registration']
+        tickets = participant.request('GET', '/api/me/tickets')[1]['items']
+        self.assertTrue(any(item['registration']['id'] == ticket['id'] for item in tickets))
+        self.assertEqual(participant.request('POST', f'/api/events/{event_id}/reviews',
+                         {'rating': 5, 'comment': 'Отличное мероприятие'})[0], 201)
+        reviews = participant.request('GET', f'/api/events/{event_id}/reviews')[1]['items']
+        self.assertEqual(reviews[0]['author'], 'Test Person')
+        manage = owner.request('GET', f'/api/me/events/{event_id}')[1]
+        self.assertEqual(manage['registrations'][0]['attendee'], 'Test Person')
+        check = owner.request('POST', '/api/checkin', {'ticket_code': ticket['ticket_code']})
+        self.assertEqual(check[0], 200)
+        self.assertFalse(check[1]['already'])
+        self.assertTrue(owner.request('POST', '/api/checkin', {'ticket_code': ticket['ticket_code']})[1]['already'])
+        self.assertEqual(participant.request('DELETE', '/api/registrations/' + ticket['id'])[0], 200)
+        self.assertEqual(owner.request('GET', '/api/events/' + event_id)[1]['free_seats'], 2)
+
+    def test_admin_lists_logs_and_backup_lifecycle(self):
+        admin, admin_user, _ = self.signup()
+        self.sql(f"USE sbor; INSERT INTO user_roles(id,user_id,role) VALUES(UUID(),'{admin_user['id']}','admin');")
+        event_id = admin.request('POST', '/api/events', self.event(title='Admin API event'))[1]['id']
+        listing = admin.request('GET', '/api/admin/events?q=Admin%20API&page=1&limit=10')[1]
+        self.assertTrue(any(row['id'] == event_id for row in listing['items']))
+        self.assertEqual(admin.request('PATCH', '/api/events/' + event_id, {'is_published': False})[0], 200)
+        self.assertFalse(admin.request('GET', '/api/events/' + event_id)[1]['is_published'])
+        users = admin.request('GET', '/api/admin/users?q=Test%20Person&page=1&limit=10')[1]
+        self.assertIn('items', users)
+        guest = Client(self.base)
+        guest.token()
+        self.assertEqual(guest.request('POST', '/api/logs', {'source': 'test', 'message': 'Test client error'})[0], 201)
+        logs = admin.request('GET', '/api/admin/logs?page=1&limit=100')[1]
+        row = next(item for item in logs['items'] if item['message'] == 'Test client error')
+        self.assertEqual(admin.request('DELETE', '/api/admin/logs/' + row['id'])[0], 200)
+        created = admin.request('POST', '/api/admin/backups')
+        self.assertEqual(created[0], 201)
+        name = created[1]['item']['name']
+        try:
+            names = [item['name'] for item in admin.request('GET', '/api/admin/backups')[1]['items']]
+            self.assertIn(name, names)
+            status, dump, headers = admin.request('GET', '/api/admin/backups/' + name)
+            self.assertEqual(status, 200)
+            self.assertIn('application/sql', headers['Content-Type'])
+            self.assertIn('SET NAMES utf8mb4', dump)
+        finally:
+            admin.request('DELETE', '/api/admin/backups/' + name)
+        self.assertEqual(admin.request('GET', '/api/admin/backups/' + name)[0], 404)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -6,7 +6,7 @@
  *  D — удаление с подтверждением
  * Валидация формы — src/lib/event-schema.ts (zod), ошибки показываются у полей.
  * Исключения БД/сети перехватываются try/catch и выводятся через toast.
- * Права проверяет RLS: изменять/удалять можно только свои мероприятия.
+ * Права проверяет PHP API: изменять/удалять можно только свои мероприятия.
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";

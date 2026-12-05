@@ -4,39 +4,48 @@
 
 1. В XAMPP включите Apache и MySQL.
 2. **Новая база:** импортируйте `database/sbor_mysql.sql` через phpMyAdmin. Полный файл пересоздаёт таблицы и содержит демонстрационные мероприятия.
-3. **Существующая база:** выберите `sbor` и импортируйте только `database/migrations/001_accounts.sql`. Профили, роли, события, билеты и отзывы сохранятся; повторный импорт безопасен.
-4. Скопируйте `api-php/.env.example` в `api-php/.env`. Проверьте DB_DSN, DB_USER, DB_PASSWORD и точный FRONTEND_ORIGIN (схема + адрес + порт, без завершающего `/`).
-5. Запустите из корня: `php -S localhost:8000 -t api-php/public api-php/public/index.php`.
-6. Откройте `http://localhost:8000/api/health`. Для Apache включите mod_rewrite: маршрутизацию обеспечивает `public/.htaccess`.
+3. **Существующая база:** выберите `sbor` и последовательно импортируйте `database/migrations/001_accounts.sql` и `database/migrations/002_error_logs.sql`. Существующие данные сохранятся; повторный импорт безопасен.
+4. Скопируйте `api-php/.env.example` в `api-php/.env`. Проверьте `DB_DSN`, `DB_USER`, `DB_PASSWORD`, `ADMIN_EMAILS` и точный `FRONTEND_ORIGIN` (схема + адрес + порт, без завершающего `/`).
+5. Запустите из корня проекта: `php -S localhost:8000 -t api-php/public api-php/public/index.php`.
+6. В корне проекта создайте `.env.local` со строкой `VITE_API_URL="http://localhost:8000"` и запустите React командой `npm run dev` (или `bun dev`). Без `.env.local` клиент также использует `http://localhost:8000`.
+7. Откройте `http://localhost:8000/api/health`, затем сайт `http://localhost:8080`.
+
+Для Apache в XAMPP включите mod_rewrite: маршрутизацию обеспечивает `api-php/public/.htaccess`. Если API открывается по адресу Apache, укажите его в `VITE_API_URL`, например `http://localhost/my-api/api-php/public`.
 
 Нужен PHP 8.1+ с pdo_mysql и mbstring, MySQL 5.7+ / MariaDB 10.3+.
 
-### Аккаунты
+## Аккаунты и общая база
 
-`accounts.id` связан с `profiles.id`, email уникален без учёта регистра, пароль — только `password_hash(PASSWORD_DEFAULT)`, проверка — `password_verify`. Открытые пароли и тестовые аккаунты в SQL не включены. Старые облачные профили сами по себе не становятся PHP-аккаунтами: хеши паролей из облака не переносятся. Создайте новый локальный аккаунт через PHP API. Минимум 8 символов и максимум 72 байта (ограничение bcrypt); пробелы пароля не обрезаются.
+`accounts.id` связан с `profiles.id`, email уникален без учёта регистра, пароль — только `password_hash(PASSWORD_DEFAULT)`, проверка — `password_verify`. Открытые пароли и тестовые аккаунты в SQL не включены. Минимум 8 символов и максимум 72 байта (ограничение bcrypt); пробелы пароля не обрезаются.
 
-Роль администратора при регистрации выдаётся только адресам из серверной настройки ADMIN_EMAILS; остальные получают user. Любой вошедший пользователь может создать своё событие и стать organizer. Роли на каждом защищённом запросе перечитываются из user_roles — отзыв роли действует и для ранее открытых сессий.
+Роль администратора при регистрации выдаётся только адресам из серверной настройки `ADMIN_EMAILS`; остальные получают user. Любой вошедший пользователь может создать своё событие и стать organizer. Роли на каждом защищённом запросе перечитываются из user_roles — отзыв роли действует и для ранее открытых сессий.
 
-### Запросы с сессией
+React, PHP API и phpMyAdmin работают с одной базой `sbor`: новые пользователи, мероприятия, билеты и отзывы сразу видны в phpMyAdmin. Отдельная синхронизация не нужна.
 
-Сначала `GET /csrf` с cookies (`credentials: "include"`), затем JSON-запрос с `X-CSRF-Token`. Сессия HttpOnly + SameSite=Lax; по HTTPS также Secure. После регистрации, входа или выхода заново получите `/csrf`: идентификатор сессии и токен меняются. Для локальной разработки используйте один hostname (например, localhost для сайта и API), а не смесь localhost и 127.0.0.1.
+## Запросы с сессией
+
+Клиент `src/lib/apiClient.ts` автоматически получает `GET /csrf`, использует cookies (`credentials: "include"`) и отправляет `X-CSRF-Token` на POST/PUT/PATCH/DELETE. Сессия HttpOnly + SameSite=Lax; по HTTPS также Secure. После регистрации, входа или выхода токен обновляется. Для локальной разработки используйте один hostname (например, localhost для сайта и API), а не смесь localhost и 127.0.0.1.
 
 | Метод | Путь | Доступ |
 | --- | --- | --- |
-| GET | `/api/health`, `/csrf` | публично |
+| GET | `/api/health`, `/csrf`, `/api/auth/session` | публично |
 | POST | `/api/auth/register`, `/api/auth/login` | CSRF |
-| POST | `/api/auth/logout` | CSRF |
-| GET | `/api/auth/me` | вход |
+| POST | `/api/auth/logout` | вход + CSRF |
+| GET | `/api/auth/me`, `/api/me/profile`, `/api/me/tickets`, `/api/me/events` | вход |
 | GET | `/api/events?q=&category=&sort=&dir=&page=&limit=` | публично |
-| GET | `/api/events/{id}`, `/api/events/{id}/reviews` | публично |
+| GET | `/api/events/{id}`, `/api/events/{id}/reviews` | публично; скрытое событие видит владелец/admin |
 | POST | `/api/events` | вход + CSRF |
-| PUT / DELETE | `/api/events/{id}` | владелец-организатор или admin + CSRF |
+| PUT / PATCH / DELETE | `/api/events/{id}` | владелец-организатор или admin + CSRF |
 | POST | `/api/events/{id}/register`, `/api/events/{id}/reviews` | вход + CSRF; отзыв только участника |
-| GET | `/api/events/{id}/stats` | владелец-организатор или admin |
+| GET | `/api/events/{id}/stats`, `/api/me/events/{id}` | владелец-организатор или admin |
 | POST | `/api/checkin` | организатор своего события или admin + CSRF |
-| GET | `/api/report/attendance.csv`, `/api/admin/users` | admin |
+| POST / DELETE | `/api/me/avatar` | владелец + CSRF |
+| GET | `/api/geocode?address=` | вход |
+| GET | `/api/admin/events`, `/api/admin/users`, `/api/admin/logs` | admin |
 | PATCH | `/api/admin/users/{id}/role` | admin + CSRF |
-| POST | `/api/admin/sync` | admin + CSRF; 410 (старый импорт отключён) |
+| GET / POST | `/api/admin/backups` | admin; POST дополнительно требует CSRF |
+| GET / DELETE | `/api/admin/backups/{name}` | admin; DELETE дополнительно требует CSRF |
+| GET | `/api/report/attendance.csv` | admin |
 
 ## Защита
 
@@ -49,9 +58,11 @@
 | Права | 401 без входа, 403 для запрещённой роли/чужой записи, 404 если сущность отсутствует; роль не берётся из данных клиента. |
 | БД | Ошибки и trace только в error_log; клиенту общий ответ 500 без SQL и параметров подключения. Уникальность email и связь accounts → profiles обеспечены БД. |
 
-**Старый импорт облачного SQL отключён**, включая sync.php и SYNC_AUTO: он исполнял полученный SQL вне PDO и пересоздавал профили, что несовместимо с локальными аккаунтами. Удалите старое задание SborSync из планировщика. Менять данные через PHP API можно как обычно: они сразу видны в phpMyAdmin.
+**Старый импорт облачного SQL отключён**, включая sync.php и SYNC_AUTO: он исполнял полученный SQL вне PDO и пересоздавал профили, что несовместимо с локальными аккаунтами. Удалите старое задание SborSync из планировщика.
 
-**Граница этой доработки:** React-страницы пока подключены к Lovable Cloud, а не к PHP; создание таблицы не переключает сайт автоматически. Дизайн и маршруты не менялись.
+## Резервные копии
+
+Страница `/backup` вызывает PHP API. SQL-файлы создаются в `api-php/storage/backups/`, закрытой `.htaccess` от прямого скачивания. Все операции доступны только admin. Дамп не содержит хеши паролей из `accounts`; перед восстановлением сделайте отдельную серверную копию всей базы средствами phpMyAdmin.
 
 ## Проверки
 

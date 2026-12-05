@@ -1,9 +1,8 @@
 /**
  * Панель администратора (/admin).
- * Права проверяются в двух местах: загрузчик маршрута запрашивает роли на сервере
- * (без роли admin страница не открывается — идёт переход на /access), а сами
- * запросы к данным пропускаются только политиками RLS events_admin_* и
- * user_roles_admin_* (функция public.has_role), поэтому обойти панель нельзя.
+ * Права проверяются в двух местах: загрузчик маршрута запрашивает PHP-сессию
+ * (без роли admin страница не открывается — идёт переход на /access), а каждый
+ * запрос PHP API повторно проверяет роль в MySQL, поэтому обойти панель нельзя.
  * Вкладка «Мероприятия»: поиск, фильтры, сортировка, пагинация, смена статуса,
  * редактирование и удаление. Вкладка «Пользователи»: просмотр ролей и их выдача.
  */
@@ -16,13 +15,12 @@ import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/lib/auth";
+import { api } from "@/lib/apiClient";
+import { getCurrentUser, useAuth } from "@/lib/auth";
 import { CATEGORIES } from "@/lib/events";
 import { describeDbError } from "@/lib/event-schema";
 import { formatDateTime } from "@/lib/format";
 import { ROLE_NAME, type AppRole } from "@/lib/roles";
-import { getMyRoles } from "@/lib/roles.functions";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
@@ -41,9 +39,9 @@ export const Route = createFileRoute("/_authenticated/admin")({
   }),
   // Проверка роли до показа страницы: без роли admin — переход на страницу «Права»
   loader: async () => {
-    const roles = await getMyRoles();
-    if (!roles.includes("admin")) throw redirect({ to: "/access" });
-    return { roles };
+    const user = await getCurrentUser();
+    if (!user?.roles.includes("admin")) throw redirect({ to: "/access" });
+    return { user };
   },
   errorComponent: AdminUnavailable,
   notFoundComponent: () => <AdminUnavailable />,
@@ -123,28 +121,23 @@ function EventsAdmin() {
 
   const [sortField, sortDir] = sort.split(":") as [string, string];
 
-  // Серверная пагинация, сортировка и фильтрация (range + order + ilike)
+  // Поиск, сортировка и пагинация выполняются в MySQL через PHP API.
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin-events", q, cat, status, sort, page],
     queryFn: async () => {
-      let query = supabase
-        .from("events")
-        .select(
-          "id, title, category, starts_at, is_published, venue_name, address, capacity, price",
-          { count: "exact" },
-        )
-        .order(sortField, { ascending: sortDir === "asc" })
-        .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
-      const term = q.trim().replace(/[%,()]/g, "");
-      if (term)
-        query = query.or(
-          `title.ilike.%${term}%,venue_name.ilike.%${term}%,address.ilike.%${term}%`,
-        );
-      if (cat !== "all") query = query.eq("category", cat);
-      if (status !== "all") query = query.eq("is_published", status === "published");
-      const { data, error, count } = await query;
-      if (error) throw error;
-      return { rows: (data ?? []) as AdminEvent[], total: count ?? 0 };
+      const params = new URLSearchParams({
+        q: q.trim(),
+        category: cat,
+        status,
+        sort: sortField,
+        dir: sortDir,
+        page: String(page + 1),
+        limit: String(PAGE_SIZE),
+      });
+      const result = await api<{ items: AdminEvent[]; total: number }>(
+        `/api/admin/events?${params}`,
+      );
+      return { rows: result.items, total: result.total };
     },
   });
 
@@ -161,11 +154,10 @@ function EventsAdmin() {
 
   async function toggleStatus(e: AdminEvent) {
     try {
-      const { error } = await supabase
-        .from("events")
-        .update({ is_published: !e.is_published })
-        .eq("id", e.id);
-      if (error) throw error;
+      await api(`/api/events/${e.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_published: !e.is_published }),
+      });
       toast.success(e.is_published ? "Мероприятие скрыто" : "Мероприятие опубликовано");
       refresh();
     } catch (err) {
@@ -176,8 +168,7 @@ function EventsAdmin() {
   async function remove(id: string) {
     if (!confirm("Удалить мероприятие?")) return;
     try {
-      const { error } = await supabase.from("events").delete().eq("id", id);
-      if (error) throw error;
+      await api(`/api/events/${id}`, { method: "DELETE" });
       toast.success("Удалено");
       refresh();
     } catch (err) {
@@ -395,18 +386,17 @@ function EditForm({
     if (!validate()) return;
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from("events")
-        .update({
+      await api(`/api/events/${event.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
           title: form.title.trim(),
           category: form.category,
           venue_name: form.venue_name.trim(),
           address: form.address.trim(),
           capacity: Number(form.capacity),
           price: Number(form.price),
-        })
-        .eq("id", event.id);
-      if (error) throw error;
+        }),
+      });
       toast.success("Сохранено");
       onSaved();
     } catch (err) {
@@ -483,49 +473,32 @@ function UsersAdmin() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
 
-  // Список профилей плюс роли каждого пользователя (политика user_roles_own_read
-  // пропускает администратору все строки — см. user_roles_admin_* политики)
+  // PHP возвращает профили и их роли одним запросом с серверной пагинацией.
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin-users", q, page],
     queryFn: async () => {
-      let query = supabase
-        .from("profiles")
-        .select("id, full_name, created_at", { count: "exact" })
-        .order("created_at", { ascending: false })
-        .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
-      const term = q.trim().replace(/[%,()]/g, "");
-      if (term) query = query.ilike("full_name", `%${term}%`);
-      const { data: profiles, error, count } = await query;
-      if (error) throw error;
-      const ids = (profiles ?? []).map((p) => p.id);
-      const { data: roles, error: rErr } = ids.length
-        ? await supabase.from("user_roles").select("user_id, role").in("user_id", ids)
-        : { data: [], error: null };
-      if (rErr) throw rErr;
-      const byUser = new Map<string, AppRole[]>();
-      for (const r of roles ?? []) {
-        const list = byUser.get(r.user_id) ?? [];
-        list.push(r.role as AppRole);
-        byUser.set(r.user_id, list);
-      }
-      const rows: AdminUser[] = (profiles ?? []).map((p) => ({
-        ...p,
-        roles: byUser.get(p.id) ?? [],
-      }));
-      return { rows, total: count ?? 0 };
+      const params = new URLSearchParams({
+        q: q.trim(),
+        page: String(page + 1),
+        limit: String(PAGE_SIZE),
+      });
+      const result = await api<{ items: AdminUser[]; total: number }>(
+        `/api/admin/users?${params}`,
+      );
+      return { rows: result.items, total: result.total };
     },
   });
 
   const rows = data?.rows ?? [];
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
-  /** Выдать роль или снять её (политики user_roles_admin_insert / _delete). */
+  /** Выдать или снять роль; PHP проверяет права администратора. */
   async function setRole(id: string, role: AppRole, make: boolean) {
     try {
-      const { error } = make
-        ? await supabase.from("user_roles").insert({ user_id: id, role })
-        : await supabase.from("user_roles").delete().eq("user_id", id).eq("role", role);
-      if (error) throw error;
+      await api(`/api/admin/users/${id}/role`, {
+        method: "PATCH",
+        body: JSON.stringify({ role, grant: make }),
+      });
       toast.success(
         make ? `Назначена роль «${ROLE_NAME[role]}»` : `Роль «${ROLE_NAME[role]}» снята`,
       );
@@ -599,7 +572,7 @@ function UsersAdmin() {
                   </div>
                 </td>
                 <td className="whitespace-nowrap p-3 text-right">
-                  {/* Свою строку не правим: политики не разрешают снимать роли у себя */}
+                  {/* Свою строку не правим: нельзя случайно снять с себя доступ администратора */}
                   {u.id !== user?.id && (
                     <>
                       <Button
@@ -664,7 +637,7 @@ type ErrorLogRow = {
   user_agent: string | null;
 };
 
-/** Журнал ошибок приложения: сюда пишет перехватчик из __root.tsx (таблица error_logs). */
+/** Журнал ошибок приложения: сюда пишет перехватчик из __root.tsx через PHP API. */
 function ErrorLogsAdmin() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
@@ -673,13 +646,11 @@ function ErrorLogsAdmin() {
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin-error-logs", page],
     queryFn: async () => {
-      const { data, error, count } = await supabase
-        .from("error_logs")
-        .select("id, created_at, source, message, stack, url, user_agent", { count: "exact" })
-        .order("created_at", { ascending: false })
-        .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as ErrorLogRow[], total: count ?? 0 };
+      const params = new URLSearchParams({ page: String(page + 1), limit: String(PAGE_SIZE) });
+      const result = await api<{ items: ErrorLogRow[]; total: number }>(
+        `/api/admin/logs?${params}`,
+      );
+      return { rows: result.items, total: result.total };
     },
   });
 
@@ -688,8 +659,7 @@ function ErrorLogsAdmin() {
 
   async function remove(id: string) {
     try {
-      const { error } = await supabase.from("error_logs").delete().eq("id", id);
-      if (error) throw error;
+      await api(`/api/admin/logs/${id}`, { method: "DELETE" });
       toast.success("Запись удалена");
       queryClient.invalidateQueries({ queryKey: ["admin-error-logs"] });
     } catch (err) {

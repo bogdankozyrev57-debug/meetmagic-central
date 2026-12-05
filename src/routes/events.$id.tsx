@@ -89,8 +89,7 @@ function EventPage() {
       return;
     }
     setBusy(true);
-    // Регистрация через специальную функцию базы register_for_event:
-    // она атомарно проверяет свободные места и повторную запись.
+    // PHP атомарно проверяет свободные места и повторную запись в транзакции MySQL.
     try {
       await api(`/api/events/${id}/register`, { method: "POST" });
       toast.success("Вы зарегистрированы! QR-билет готов.");

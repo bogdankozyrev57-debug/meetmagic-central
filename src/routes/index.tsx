@@ -57,7 +57,7 @@ function Index() {
     [events],
   );
 
-  // Текстовый поиск уже выполнен search_events; здесь остаётся только категория.
+  // Текстовый поиск выполнен в MySQL; здесь остаётся только фильтр категории.
   const filtered = (events ?? []).filter((event) => !category || event.category === category);
 
   return (

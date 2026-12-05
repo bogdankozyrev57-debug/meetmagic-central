@@ -2,7 +2,7 @@
 const BASE = (
   import.meta.env["VITE_API_URL"] ||
   import.meta.env["VITE_API_BASE_URL"] ||
-  "http://localhost/my-api/api-php/public"
+  "http://localhost:8000"
 ).replace(/\/+$/, "");
 
 let csrf: string | null = null;
