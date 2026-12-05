@@ -203,19 +203,10 @@ function OrganizerPage() {
     setBusy(true);
     try {
       if (editingId) {
-        const { data: rows, error } = await supabase
-          .from("events")
-          .update(payload)
-          .eq("id", editingId)
-          .select("id");
-        if (error) throw error;
-        if (!rows?.length) throw { code: "42501" };
+        await api(`/api/events/${editingId}`, { method: "PUT", body: JSON.stringify(payload) });
         toast.success("Изменения сохранены");
       } else {
-        const { error } = await supabase
-          .from("events")
-          .insert({ ...payload, organizer_id: user.id });
-        if (error) throw error;
+        await api("/api/events", { method: "POST", body: JSON.stringify(payload) });
         toast.success("Мероприятие создано");
       }
       closeForm();
@@ -232,13 +223,7 @@ function OrganizerPage() {
   async function confirmDelete() {
     if (!toDelete || !user) return;
     try {
-      const { data: rows, error } = await supabase
-        .from("events")
-        .delete()
-        .eq("id", toDelete.id)
-        .select("id");
-      if (error) throw error;
-      if (!rows?.length) throw { code: "42501" };
+      await api(`/api/events/${toDelete.id}`, { method: "DELETE" });
       toast.success("Мероприятие удалено");
       if (editingId === toDelete.id) closeForm();
       await queryClient.invalidateQueries({ queryKey: ["organizer-events", user.id] });

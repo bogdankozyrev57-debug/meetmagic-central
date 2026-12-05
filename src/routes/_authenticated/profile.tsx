@@ -98,12 +98,7 @@ function ProfilePage() {
     if (!file || !user) return;
     setBusy(true);
     try {
-      const path = await uploadAvatar(user.id, file);
-      const { error } = await supabase
-        .from("profiles")
-        .update({ avatar_url: path })
-        .eq("id", user.id);
-      if (error) throw new Error("Не удалось сохранить аватар");
+      await uploadAvatar(user.id, file);
       toast.success("Аватар обновлён");
       await queryClient.invalidateQueries({ queryKey: ["profile"] });
       await queryClient.invalidateQueries({ queryKey: ["avatar-url"] });
@@ -121,11 +116,6 @@ function ProfilePage() {
     setBusy(true);
     try {
       await deleteAvatar(data.avatar);
-      const { error } = await supabase
-        .from("profiles")
-        .update({ avatar_url: null })
-        .eq("id", user.id);
-      if (error) throw new Error("Не удалось удалить аватар");
       toast.success("Аватар удалён");
       await queryClient.invalidateQueries({ queryKey: ["profile"] });
       await queryClient.invalidateQueries({ queryKey: ["avatar-url"] });
@@ -140,7 +130,12 @@ function ProfilePage() {
   async function signOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
-    await supabase.auth.signOut();
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch {
+      // сессия уже могла истечь — всё равно выходим
+    }
+    setUser(null);
     navigate({ to: "/auth", replace: true });
   }
 

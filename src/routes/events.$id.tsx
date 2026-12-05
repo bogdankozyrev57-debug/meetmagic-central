@@ -72,20 +72,11 @@ function EventPage() {
     },
   });
 
-  // Свободные места и статистика — специальная функция базы event_stats
-  const statsQuery = useQuery({
-    queryKey: ["event-stats", id],
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc("event_stats", { _event_id: id });
-      if (error) throw error;
-      return data?.[0] ?? null;
-    },
-  });
 
   const event = eventQuery.data;
   const registration = registrationQuery.data;
-  const stats = statsQuery.data;
-  const freeSeats = stats?.free_seats ?? null;
+  // Свободные места PHP считает вместе с карточкой мероприятия
+  const freeSeats = event?.free_seats ?? null;
   const reviews = reviewsQuery.data ?? [];
   const avgRating =
     reviews.length > 0
@@ -101,12 +92,11 @@ function EventPage() {
     // Регистрация через специальную функцию базы register_for_event:
     // она атомарно проверяет свободные места и повторную запись.
     try {
-      const { error } = await supabase.rpc("register_for_event", { _event_id: id });
-      if (error) throw error;
+      await api(`/api/events/${id}/register`, { method: "POST" });
       toast.success("Вы зарегистрированы! QR-билет готов.");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["registration", id, user.id] }),
-        queryClient.invalidateQueries({ queryKey: ["event-stats", id] }),
+        queryClient.invalidateQueries({ queryKey: ["event", id] }),
         queryClient.invalidateQueries({ queryKey: ["tickets"] }),
       ]);
     } catch (error) {
@@ -125,7 +115,10 @@ function EventPage() {
   async function handleCancel() {
     if (!registration) return;
     setBusy(true);
-    const { error } = await supabase.from("registrations").delete().eq("id", registration.id);
+    const error = await api(`/api/registrations/${registration.id}`, { method: "DELETE" }).then(
+      () => null,
+      (err: unknown) => err,
+    );
     setBusy(false);
     if (error) {
       toast.error("Не удалось отменить регистрацию");
@@ -133,7 +126,7 @@ function EventPage() {
     }
     toast.success("Регистрация отменена");
     queryClient.invalidateQueries({ queryKey: ["registration", id, user?.id] });
-    queryClient.invalidateQueries({ queryKey: ["event-stats", id] });
+    queryClient.invalidateQueries({ queryKey: ["event", id] });
   }
 
   async function handleReview(e: React.FormEvent) {
@@ -143,9 +136,13 @@ function EventPage() {
       return;
     }
     setBusy(true);
-    const { error } = await supabase
-      .from("reviews")
-      .upsert({ event_id: id, user_id: user.id, rating, comment }, { onConflict: "event_id,user_id" });
+    const error = await api(`/api/events/${id}/reviews`, {
+      method: "POST",
+      body: JSON.stringify({ rating, comment }),
+    }).then(
+      () => null,
+      (err: unknown) => err,
+    );
     setBusy(false);
     if (error) {
       toast.error("Не удалось сохранить отзыв");
