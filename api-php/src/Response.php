@@ -23,10 +23,10 @@ final class Response
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="' . preg_replace('/[^a-z0-9._-]/i', '', $filename) . '"');
         $out = fopen('php://output', 'w');
-        fputcsv($out, $header);
+        fputcsv($out, $header, ",", "\"", "");
         foreach ($rows as $row) {
             // защита от CSV-инъекций в Excel
-            fputcsv($out, array_map(static fn($c) => is_string($c) && preg_match('/^(?:[\t\r\n]|\s*[=+\-@])/', $c) ? "'" . $c : $c, array_values($row)));
+            fputcsv($out, array_map(static fn($c) => is_string($c) && preg_match('/^(?:[\t\r\n]|\s*[=+\-@])/', $c) ? "'" . $c : $c, array_values($row)), ",", "\"", "");
         }
         fclose($out);
         exit;

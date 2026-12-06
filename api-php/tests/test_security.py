@@ -79,7 +79,7 @@ class SecurityTests(unittest.TestCase):
             raise RuntimeError('Temporary MariaDB did not start')
         cls.sql((ROOT / 'database/sbor_mysql.sql').read_text())
         env = dict(os.environ, DB_DSN=f'mysql:unix_socket={cls.socket};dbname=sbor;charset=utf8mb4',
-                   DB_USER='root', DB_PASSWORD='', ADMIN_EMAILS='admin-test@example.test',
+                   DB_USER='root', DB_PASSWORD='', ADMIN_EMAILS='admin-test@example.test,admin-login@example.test',
                    FRONTEND_ORIGIN='http://localhost:8080', SYNC_AUTO='0')
         cls.base = cls.start_api(env)
 
@@ -326,6 +326,15 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(user['role'], 'admin')
         self.assertEqual(client.request('PATCH', '/api/admin/users/' + user['id'] + '/role',
                          {'role': 'admin', 'grant': False})[0], 422)
+
+    def test_admin_email_regains_admin_on_login(self):
+        _, user, email = self.signup(email='admin-login@example.test')
+        self.sql(f"USE sbor; DELETE FROM user_roles WHERE user_id='{user['id']}' AND role='admin'")
+        client = Client(self.base)
+        client.token()
+        status, data, _ = client.request('POST', '/api/auth/login', {'email': email, 'password': ' Test-pass-42 '})
+        self.assertEqual(status, 200)
+        self.assertEqual(data['user']['role'], 'admin')
 
     def test_role_and_grant_validation(self):
         client, user, _ = self.signup()

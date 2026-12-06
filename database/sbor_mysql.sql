@@ -54,6 +54,8 @@ CREATE TABLE events (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_events_start (starts_at),
+  KEY idx_events_pub_start (is_published, starts_at),
+  KEY idx_events_category (category, starts_at),
   CONSTRAINT fk_events_org FOREIGN KEY (organizer_id) REFERENCES profiles(id) ON DELETE SET NULL
 ) ENGINE=InnoDB COMMENT='Мероприятия';
 
@@ -66,6 +68,7 @@ CREATE TABLE registrations (
   checked_in_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_reg (event_id, user_id),
+  KEY idx_reg_user_created (user_id, created_at),
   CONSTRAINT fk_reg_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
   CONSTRAINT fk_reg_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB COMMENT='Регистрации и QR-билеты';
