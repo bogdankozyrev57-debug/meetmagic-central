@@ -62,6 +62,11 @@ final class AuthController
         if ($acc === null || !password_verify($password, (string) $acc['password_hash'])) {
             CoreSec::err('Неверная почта или пароль', 401);
         }
+        $admins = array_filter(array_map('trim', explode(',', mb_strtolower((string) Env::get('ADMIN_EMAILS', '')))));
+        if (in_array($email, $admins, true)) {
+            Database::execute('INSERT IGNORE INTO user_roles (id, user_id, role) VALUES (:rid, :uid, \'admin\')',
+                ['rid' => CoreSec::newUuid(), 'uid' => (string) $acc['id']]);
+        }
         self::startSession((string) $acc['id'], self::primaryRole((string) $acc['id']), (string) ($acc['full_name'] ?? ''));
         CoreSec::json(['user' => self::payload(CoreSec::auth())]);
     }
